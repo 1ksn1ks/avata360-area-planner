@@ -156,6 +156,22 @@ button:disabled { opacity: 0.45; cursor: default; }
 .maplibregl-ctrl button.grid-toggle.off { color: #b0b8c4; }
 .maplibregl-ctrl button.grid-toggle.off svg { opacity: 0.55; }
 #g-apply + label.check { margin-top: 10px; }
+.maplibregl-ctrl button.rules-toggle { color: #c8282e; }
+
+/* can I fly here? */
+.rules:empty { display: none; }
+.rules { margin: 8px 0; padding: 8px 10px; border-radius: 8px; border: 1px solid var(--line); background: rgba(255, 255, 255, 0.03); }
+.rules-head { font-size: 13px; }
+.rules-head b { font-weight: 600; }
+.rules-head.lvl-red { color: var(--bad); }
+.rules-head.lvl-amber { color: var(--warn); }
+.rules-head.lvl-clear b { color: var(--flown); }
+.rules .muted { color: var(--muted); }
+.rules .warn { margin: 6px 0 2px; }
+.rules-small { margin: 6px 0 0; font-size: 12px; color: var(--muted); }
+.rules-small a { color: var(--accent); }
+.rules-off { margin: 0; font-size: 12px; color: var(--muted); }
+.rules-more { margin-top: 4px; }
 
 /* saved areas */
 .alist { display: flex; flex-direction: column; gap: 4px; margin: 8px 0; }

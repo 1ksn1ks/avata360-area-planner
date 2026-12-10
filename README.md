@@ -16,8 +16,8 @@ From top to bottom:
    **Tiles** card: Next tile, and Grid settings). *My areas* is for shapes you draw yourself (the
    **My areas** card). Only the chosen one is shown, and the grid is hidden in My areas.
 2. **Flight**: the picked tile or area flight: flight time, length, heights, how much of the
-   houses it sees, problems in red, **Download KMZ** and **Mark flown**. Everything else is under
-   **Details**.
+   houses it sees, problems in red, **Can I fly here?**, **Download KMZ** and **Mark flown**.
+   Everything else is under **Details**.
 3. **Flight settings**: pattern, heights, speed and battery; the rest under **More settings**.
 4. **DJI Fly setup**: needed once, so DJI Fly opens the routes.
 5. **Save & share**: project files, map files (GeoJSON / KML) and the history.
@@ -227,6 +227,34 @@ Other choices: **the lowest ground** flies level at the set height over the tile
 
 Other warnings show when the route goes over your waypoint limit or battery budget, goes more
 than 120 m above the ground, or is far from you.
+
+## Can I fly here?
+
+The Flight card checks every route against places where drones usually need permission, taken
+from OpenStreetMap (the same OpenFreeMap tiles the map uses):
+
+| Place | Red: usually needs permission | Amber: check first |
+| --- | --- | --- |
+| Airport (international, public, or with an IATA code) | within 6 km | within 15 km |
+| Military airfield | within 5 km | within 10 km |
+| Other airfield (sport, gliders, private) | within 2 km | within 5 km |
+| Heliport / helipad (often a hospital) | | within 500 m |
+| Military land | within 100 m | within 500 m |
+| Prison | within 200 m | within 500 m |
+| National park | inside | within 100 m |
+| Other protected nature (reserves, protected areas) | | inside or within 100 m |
+
+The answer is **Probably not without permission** (red), **Maybe: check before you fly** (amber)
+or **Nothing found nearby**, which is *not* a permission. The distances are rules of thumb, not
+the real zones, and temporary closures and NOTAMs are not in this data. So the card always links
+the official map. In Croatia that is Croatia Control's drone map
+([AMC portal](https://amc-en.crocontrol.hr/)); elsewhere, use your aviation authority's map.
+
+On the map, airports get two dashed circles (red: permission needed, amber: check), military
+land is red, national parks are outlined red, other protected nature amber, and helipads are red
+rings. The crossed-circle button (top right, under the grid button) hides all of it, on the map
+and in the card; press it again, or **Show it** in the card, to bring it back. The choice is
+saved.
 
 ## Getting the mission onto the drone
 

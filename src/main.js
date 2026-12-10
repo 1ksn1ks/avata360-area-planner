@@ -8,6 +8,7 @@ import { loadMapData } from './osmdata.js';
 import { loadGround } from './elevation.js';
 import { migrate, logEvent, nextAreaName, checkRing, exportProject, readProject, mergeProjects, areasToGeoJSON, areasToKML, shapesFromText, newId, categoryList, addCategory, renameCategory, deleteCategory, viewAreas, SORTS } from './project.js';
 import { kmzFromTemplate, inspectTemplate, genericKmz, routeKml } from './wpml.js';
+import { loadPlaces, checkRoute, placeOf, circleRing, REACH, inCroatia } from './rules.js';
 
 const STORE = 'avata-tiles:v1';
 const MAX_DRAWN = 3000;
@@ -36,6 +37,7 @@ const defaults = () => ({
   },
   done: {}, // gridKey -> [tile ids]
   showGrid: true, // the grid tiles on the map (hide them to work with a drawn area)
+  showRules: true, // where drones may need permission: on the map and in the Flight card
   // drawn areas, all kept: { id, name, ring: [[lon, lat], ...], flights, done: [flight numbers], areaM2, created, updated }
   areas: [],
   activeArea: null, // the id of the area being planned
@@ -365,6 +367,7 @@ map.on('load', () => {
   map.addSource('limit', { type: 'geojson', data: { type: 'FeatureCollection', features: [] } });
   map.addSource('route', { type: 'geojson', data: { type: 'FeatureCollection', features: [] } });
   map.addSource('houses', { type: 'geojson', data: { type: 'FeatureCollection', features: [] } });
+  addRuleLayers();
   map.addLayer({
     id: 'tiles-fill', type: 'fill', source: 'tiles',
     paint: {
@@ -483,6 +486,7 @@ map.on('load', () => {
   drawRoute();
   drawHouses();
   applyGridVisibility();
+  applyRulesVisibility();
 });
 
 map.on('moveend', () => {
@@ -490,6 +494,7 @@ map.on('moveend', () => {
   state.view = { lat: c.lat, lon: c.lng, zoom: map.getZoom() };
   save();
   drawTiles();
+  drawZones();
 });
 
 map.on('click', (e) => {
@@ -578,6 +583,200 @@ function applyGridVisibility() {
     gridToggle.btn.setAttribute('aria-pressed', String(on));
   }
 }
+
+// ---------- where drones may need permission (rules.js) ----------
+// From OpenStreetMap: airports (with rule-of-thumb zones), heliports, military
+// land, prisons, national parks and protected nature. Shown on the map and as
+// a "Can I fly here?" check in the Flight card; one switch hides both.
+const RULE_LAYERS = ['rules-park', 'rules-park-line', 'rules-military', 'rules-aeroway', 'rules-zone-fill', 'rules-zone-line', 'rules-zone-label', 'rules-heli'];
+const RULE_RED = '#e5484d';
+const RULE_AMBER = '#f5a524';
+function addRuleLayers() {
+  if (!map.getSource('openmaptiles')) return;
+  const omt = { source: 'openmaptiles' };
+  map.addSource('rules-zones', { type: 'geojson', data: { type: 'FeatureCollection', features: [] } });
+  map.addLayer({
+    id: 'rules-park', type: 'fill', ...omt, 'source-layer': 'park', filter: ['!=', ['get', 'class'], 'game_land'],
+    paint: { 'fill-color': ['match', ['get', 'class'], 'national_park', RULE_RED, RULE_AMBER], 'fill-opacity': ['match', ['get', 'class'], 'national_park', 0.14, 0.1] },
+  });
+  map.addLayer({
+    id: 'rules-park-line', type: 'line', ...omt, 'source-layer': 'park', filter: ['!=', ['get', 'class'], 'game_land'],
+    paint: { 'line-color': ['match', ['get', 'class'], 'national_park', RULE_RED, RULE_AMBER], 'line-width': 1.5, 'line-opacity': 0.7 },
+  });
+  map.addLayer({
+    id: 'rules-military', type: 'fill', ...omt, 'source-layer': 'landuse', filter: ['==', ['get', 'class'], 'military'],
+    paint: { 'fill-color': RULE_RED, 'fill-opacity': 0.22, 'fill-outline-color': RULE_RED },
+  });
+  map.addLayer({
+    id: 'rules-aeroway', type: 'fill', ...omt, 'source-layer': 'aeroway',
+    filter: ['all', ['==', ['geometry-type'], 'Polygon'], ['match', ['get', 'class'], ['aerodrome', 'heliport'], true, false]],
+    paint: { 'fill-color': RULE_RED, 'fill-opacity': 0.18, 'fill-outline-color': RULE_RED },
+  });
+  map.addLayer({
+    id: 'rules-zone-fill', type: 'fill', source: 'rules-zones', filter: ['==', ['get', 'level'], 'red'],
+    paint: { 'fill-color': RULE_RED, 'fill-opacity': 0.05 },
+  });
+  map.addLayer({
+    id: 'rules-zone-line', type: 'line', source: 'rules-zones',
+    paint: { 'line-color': ['match', ['get', 'level'], 'red', RULE_RED, RULE_AMBER], 'line-width': 1.5, 'line-opacity': 0.8, 'line-dasharray': [4, 3] },
+  });
+  map.addLayer({
+    id: 'rules-zone-label', type: 'symbol', source: 'rules-zones', minzoom: 8,
+    layout: { 'symbol-placement': 'line', 'symbol-spacing': 400, 'text-field': ['get', 'label'], 'text-font': ['Noto Sans Regular'], 'text-size': 11 },
+    paint: { 'text-color': ['match', ['get', 'level'], 'red', '#a3191e', '#8a5a00'], 'text-halo-color': '#ffffff', 'text-halo-width': 1.4 },
+  });
+  map.addLayer({
+    id: 'rules-heli', type: 'circle', ...omt, 'source-layer': 'aeroway', minzoom: 11,
+    filter: ['all', ['==', ['geometry-type'], 'Point'], ['match', ['get', 'class'], ['helipad', 'heliport'], true, false]],
+    paint: { 'circle-radius': 6, 'circle-color': 'rgba(0,0,0,0)', 'circle-stroke-color': RULE_RED, 'circle-stroke-width': 2 },
+  });
+  drawZones();
+}
+
+let rulePlaces = []; // places near the current route (they add zones the view may not have loaded)
+// the rule-of-thumb circles around airports in view
+function drawZones() {
+  const src = map.getSource('rules-zones');
+  if (!src) return;
+  const feats = [];
+  if (state.showRules !== false && map.getZoom() >= 7) {
+    const seen = new Set();
+    const pts = [];
+    for (const f of map.querySourceFeatures('openmaptiles', { sourceLayer: 'aerodrome_label' })) {
+      if (f.geometry.type !== 'Point') continue;
+      const p = placeOf('aerodrome_label', f.properties, f.geometry);
+      if (p) pts.push(p);
+    }
+    for (const p of rulePlaces) if (p.geom.type === 'Point' && REACH[p.kind].red > 500) pts.push(p);
+    for (const p of pts) {
+      const [lon, lat] = p.geom.coordinates;
+      const k = `${p.name}|${lon.toFixed(2)}|${lat.toFixed(2)}`;
+      if (seen.has(k)) continue;
+      seen.add(k);
+      const r = REACH[p.kind];
+      const who = p.ref || p.name;
+      feats.push({ type: 'Feature', properties: { level: 'red', label: `${who}: permission needed` }, geometry: { type: 'Polygon', coordinates: [circleRing(lon, lat, r.red)] } });
+      feats.push({ type: 'Feature', properties: { level: 'amber', label: `${who}: check` }, geometry: { type: 'Polygon', coordinates: [circleRing(lon, lat, r.amber)] } });
+    }
+  }
+  src.setData({ type: 'FeatureCollection', features: feats });
+}
+let zoneTimer = 0;
+map.on('sourcedata', (e) => {
+  if (e.sourceId !== 'openmaptiles' || !e.isSourceLoaded) return;
+  clearTimeout(zoneTimer);
+  zoneTimer = setTimeout(drawZones, 300);
+});
+
+class RulesToggle {
+  onAdd() {
+    this.el = document.createElement('div');
+    this.el.className = 'maplibregl-ctrl maplibregl-ctrl-group';
+    this.btn = document.createElement('button');
+    this.btn.type = 'button';
+    this.btn.className = 'grid-toggle rules-toggle';
+    this.btn.innerHTML = '<svg viewBox="0 0 20 20" width="18" height="18" aria-hidden="true"><circle cx="10" cy="10" r="7" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M5.2 14.8 14.8 5.2" stroke="currentColor" stroke-width="1.8"/></svg>';
+    this.btn.addEventListener('click', () => setShowRules(state.showRules === false));
+    this.el.appendChild(this.btn);
+    return this.el;
+  }
+  onRemove() {
+    this.el.remove();
+  }
+}
+const rulesToggle = new RulesToggle();
+map.addControl(rulesToggle, 'top-right');
+
+function setShowRules(on) {
+  state.showRules = on;
+  save();
+  applyRulesVisibility();
+  renderRules();
+  toast(on ? 'No-fly info shown.' : 'No-fly info hidden. The crossed-circle button (top right) brings it back.');
+}
+
+function applyRulesVisibility() {
+  const on = state.showRules !== false;
+  for (const id of RULE_LAYERS) if (map.getLayer(id)) map.setLayoutProperty(id, 'visibility', on ? 'visible' : 'none');
+  drawZones();
+  if (rulesToggle.btn) {
+    rulesToggle.btn.classList.toggle('off', !on);
+    rulesToggle.btn.title = on ? 'Hide no-fly info' : 'Show no-fly info (airports, military, parks)';
+    rulesToggle.btn.setAttribute('aria-pressed', String(on));
+  }
+}
+
+const placeCache = new Map(); // box key -> Promise<places>
+function placesFor(box) {
+  const k = [box.south, box.west, box.north, box.east].map((v) => v.toFixed(3)).join(',');
+  if (!placeCache.has(k)) {
+    placeCache.set(k, loadPlaces(box).catch((err) => {
+      placeCache.delete(k);
+      throw err;
+    }));
+  }
+  return placeCache.get(k);
+}
+
+const VERDICT = {
+  red: 'Probably not without permission',
+  amber: 'Maybe: check before you fly',
+  clear: 'Nothing found nearby',
+};
+let rulesToken = 0;
+// the "Can I fly here?" check for the route in the Flight card
+async function renderRules() {
+  const box = $('t-rules');
+  const token = ++rulesToken;
+  const r = currentRoute;
+  if (state.showRules === false) {
+    box.innerHTML = '<p class="rules-off">No-fly check is off. <button type="button" class="linkbtn" data-rules="on">Show it</button></p>';
+    return;
+  }
+  if (!r || r.waypoints.length < 2) {
+    box.innerHTML = '';
+    return;
+  }
+  const wps = r.waypoints;
+  const lats = wps.map((w) => w.lat);
+  const lons = wps.map((w) => w.lon);
+  const b = { south: Math.min(...lats), north: Math.max(...lats), west: Math.min(...lons), east: Math.max(...lons) };
+  const mid = { lat: (b.south + b.north) / 2, lon: (b.west + b.east) / 2 };
+  const official = inCroatia(mid.lat, mid.lon)
+    ? 'Official drone zones: <a href="https://amc-en.crocontrol.hr/" target="_blank" rel="noopener">Croatia Control map (AMC)</a>. Check it before every flight.'
+    : 'Official drone zones: your country\'s aviation authority drone map. Check it before every flight.';
+  box.innerHTML = '<div class="rules-head">Can I fly here? <span class="muted">checking…</span></div>';
+  let res;
+  try {
+    const places = await placesFor(b);
+    if (token !== rulesToken) return;
+    rulePlaces = places;
+    drawZones();
+    res = checkRoute(wps, places);
+  } catch (err) {
+    if (token !== rulesToken) return;
+    box.innerHTML = `<div class="rules-head">Can I fly here? <span class="muted">could not check (${esc(err.message)})</span></div><p class="rules-small">${official}</p>`;
+    return;
+  }
+  const top = res.items.slice(0, 3);
+  const rest = res.items.slice(3);
+  const li = (i) => `<li class="${i.level === 'red' ? 'bad' : ''}">${esc(i.text)}</li>`;
+  box.innerHTML = `
+    <div class="rules-head lvl-${res.level}">Can I fly here? <b>${VERDICT[res.level]}</b></div>
+    ${top.length ? `<ul class="warn">${top.map(li).join('')}</ul>` : '<p class="rules-small">No airports, military land, prisons or protected nature near this route in the map data. That is not a permission.</p>'}
+    <p class="rules-small">${official}</p>
+    <details class="more rules-more">
+      <summary>${rest.length ? `${rest.length} more and how this works` : 'How this works'}</summary>
+      ${rest.length ? `<ul class="warn">${rest.map(li).join('')}</ul>` : ''}
+      <p class="rules-small">From OpenStreetMap: airports and airfields up to 15 km away, heliports, military land, prisons and protected nature near the route. The distances are rules of thumb, not the real zones. Temporary closures (events, VIP visits) and NOTAMs are not here.</p>
+      <p class="rules-small">In the EU (open category, A1–A3): stay under 120 m above the ground, keep the drone in sight, don't fly over crowds, and register as an operator.</p>
+      <button type="button" class="linkbtn" data-rules="off">Hide no-fly info (map and here)</button>
+    </details>`;
+}
+$('t-rules').addEventListener('click', (e) => {
+  const b = e.target.closest('[data-rules]');
+  if (b) setShowRules(b.dataset.rules === 'on');
+});
 
 // The start point pin: drag it and the grid moves with it, live.
 let dragging = false;
@@ -1086,6 +1285,7 @@ function renderTileInfo(t, loading = null) {
   if (loading || !r) {
     $('t-stats').innerHTML = `<dt>${esc(loading || 'No route')}</dt><dd></dd>`;
     $('t-warn').innerHTML = routeNote && !loading ? `<li class="bad">${esc(routeNote)}</li>` : '';
+    renderRules();
     return;
   }
 
@@ -1098,6 +1298,7 @@ function renderTileInfo(t, loading = null) {
       $('t-warn').innerHTML = '<li>Try main roads, service roads or pedestrian streets, or pick another tile.</li>';
       $('t-kmz').disabled = true;
       $('t-kml').disabled = true;
+      renderRules();
       return;
     }
     rows = [
@@ -1196,6 +1397,7 @@ function renderTileInfo(t, loading = null) {
   $('t-warn').innerHTML = bad.map(([cls, msg]) => `<li class="${cls}">${esc(msg)}</li>`).join('');
   $('t-notes').innerHTML = notes.map(([cls, msg]) => `<li class="${cls}">${esc(msg)}</li>`).join('');
   $('t-more-sum').textContent = notes.length ? `Details and ${notes.length} note${notes.length === 1 ? '' : 's'}` : 'Details';
+  renderRules();
 }
 
 $('t-next').addEventListener('click', () => {
