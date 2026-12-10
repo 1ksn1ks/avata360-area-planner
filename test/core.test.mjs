@@ -339,7 +339,56 @@ test('grid flies level over the lowest ground, heights given from the take-off s
   assert.equal(levelOverLowest(r, () => null, gr, r.waypoints[0], 60), null);
 });
 
-test('grid lines default to 100 m apart', () => {
+test('grid lines default to 100 m apart, following the ground', () => {
   assert.equal(ROUTE_DEFAULTS.spacing, 100);
-  assert.equal(ROUTE_DEFAULTS.groundRef, 'lowest');
+  assert.equal(ROUTE_DEFAULTS.groundRef, 'follow');
+});
+
+test('grid follows the ground: the set height above it all along, with few extra waypoints', async () => {
+  const { followGround } = await import('../src/route.js');
+  const g = makeGrid({ lat: 45.8, lon: 15.99, size: 300, anchor: 'corner' });
+  const t = g.tile(0, 0);
+  const r = planRoute(t, { spacing: 100, margin: 10, direction: 'ew', altitude: 60 });
+  // flat ground: nothing to add, every waypoint 60 m up
+  const flat = followGround(r, () => 200, r.waypoints[0], 60, { passSeconds: 3 });
+  assert.equal(flat.waypoints.length, r.waypoints.length);
+  assert.ok(flat.waypoints.every((w) => w.alt === 60 && w.agl === 60));
+  assert.equal(flat.seconds, r.seconds);
+  // a hill in the middle of the tile, 40 m high, 150 m across
+  const c = t.center;
+  const hill = (lat, lon) => {
+    const dy = (lat - c.lat) * 111320;
+    const dx = (lon - c.lon) * 111320 * Math.cos((c.lat * Math.PI) / 180);
+    return 100 + 40 * Math.exp(-(dx * dx + dy * dy) / (2 * 50 * 50));
+  };
+  const f = followGround(r, hill, r.waypoints[0], 60, { passSeconds: 3 });
+  assert.ok(f.ground.added > 0 && f.ground.added < 40, `added ${f.ground.added}`);
+  assert.equal(f.seconds, r.seconds + 3 * f.ground.added);
+  // between waypoints too: every 2 m along the path, 58.5..63 m above the ground
+  const zTake = hill(r.waypoints[0].lat, r.waypoints[0].lon);
+  let lo = Infinity;
+  let hi = -Infinity;
+  for (let k = 1; k < f.waypoints.length; k++) {
+    const a = f.waypoints[k - 1];
+    const b = f.waypoints[k];
+    const n = Math.ceil(distanceM(a, b) / 2);
+    for (let i = 0; i <= n; i++) {
+      const s = i / n;
+      const lat = a.lat + (b.lat - a.lat) * s;
+      const lon = a.lon + (b.lon - a.lon) * s;
+      const h = a.alt + (b.alt - a.alt) * s - (hill(lat, lon) - zTake);
+      lo = Math.min(lo, h);
+      hi = Math.max(hi, h);
+    }
+  }
+  assert.ok(lo > 57.5 && hi < 63.6, `above the ground ${lo.toFixed(1)}..${hi.toFixed(1)} m`);
+  assert.ok(f.ground.aglMin >= 58.4 && f.ground.aglMax <= 63.1);
+  // the original corners are all kept, in order
+  let j = 0;
+  for (const w of f.waypoints) if (j < r.waypoints.length && w.lat === r.waypoints[j].lat && w.lon === r.waypoints[j].lon) j++;
+  assert.equal(j, r.waypoints.length);
+  // heights are from the take-off spot: higher take-off, lower numbers
+  const up = followGround(r, hill, c, 60);
+  assert.ok(Math.abs(up.waypoints[0].alt - (60 - 40 + (hill(r.waypoints[0].lat, r.waypoints[0].lon) - 100))) < 0.2);
+  assert.equal(followGround(r, () => null, c, 60), null);
 });

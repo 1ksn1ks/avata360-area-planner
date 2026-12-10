@@ -208,15 +208,22 @@ tiles overlap. Lines run along the longer side unless you choose otherwise. **Cr
 adds a second pass at 90°. Lines are **100 m apart** by default: the 360 camera sees far to
 both sides, so wide spacing still covers the ground, and the flights are short.
 
-**Height** is measured from the **lowest ground in the tile** by default (free elevation data,
-roughly 30 m resolution): the drone flies level at the set height over that lowest point, so
-it is closer to the ground where the tile is higher. The route starts at the line end nearest
-the lowest spot; take off at the green start point. DJI Fly measures heights from the take-off
-spot, so the app works out the number it needs (shown as "DJI Fly height", and per waypoint
-on the map as "metres above the ground · DJI height"). A warning shows when the highest
-ground comes within the typical house height + clearance of the drone. Choose **Height
-measured from: the take-off spot** for the old behaviour (no elevation data, the height is
-simply above take-off).
+**Height** follows the ground by default (**Height measured from: the ground below**): the drone
+keeps the set height above the ground under it, uphill and downhill, using free elevation data
+(roughly 30 m resolution, good to a few metres). DJI Fly flies straight lines between waypoints,
+so the app checks the ground every 10 m along the route and adds a waypoint wherever the
+straight line would drift more than 1.5 m below or 3 m above the set height. Only as many as
+needed: a 300 m hillside tile with a 27 m rise gets 6. The route starts at the line end nearest the
+lowest ground in the tile, so the DJI Fly heights (counted from the take-off spot) are never
+below take-off; take off at the green start point. The Flight card shows the height above the
+ground and the DJI Fly heights; the map shows both at every waypoint.
+
+Extra waypoints cost time only if the drone stops at each waypoint (about 3 s each, counted in
+the estimate); a DJI Fly template that flies through waypoints makes them almost free.
+
+Other choices: **the lowest ground** flies level at the set height over the tile's lowest point
+(fewer waypoints, lower over higher ground; a warning shows when a hill comes within house height
++ clearance), and **the take-off spot** uses no elevation data at all.
 
 Other warnings show when the route goes over your waypoint limit or battery budget, goes more
 than 120 m above the ground, or is far from you.

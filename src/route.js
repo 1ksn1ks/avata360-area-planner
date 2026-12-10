@@ -3,8 +3,8 @@
 import { distanceM, wrapLon, tileFrame, makeGrid } from './grid.js';
 
 export const ROUTE_DEFAULTS = {
-  altitude: 60, // m over the lowest ground in the tile (groundRef 'lowest'), or above take-off
-  groundRef: 'lowest', // 'lowest' | 'takeoff'
+  altitude: 60, // m above the ground (groundRef 'follow'), over the lowest ground ('lowest'), or above take-off
+  groundRef: 'follow', // 'follow' | 'lowest' | 'takeoff'
   spacing: 100, // m between lines: the 360 camera sees far to both sides
   speed: 8, // m/s
   margin: 10, // m flown past the tile edge on every side, so neighbours overlap
@@ -182,5 +182,88 @@ export function levelOverLowest(route, ground, g, takeoff, altitude) {
     ...route,
     waypoints,
     ground: { min: g.min, max, takeoff: zTake, alt, aglMin: top - max, aglMax: altitude },
+  };
+}
+
+/**
+ * Follow the ground: the drone keeps `altitude` metres above the ground under
+ * it. DJI Fly flies straight lines between waypoints, so the route is sampled
+ * every SAMPLE metres and gets the fewest extra waypoints that keep every
+ * sample within DIP below to SLACK above the set height. Elevation data is good
+ * to a few metres, so smaller bumps are not chased. Heights are given from
+ * the take-off spot, as DJI Fly wants them.
+ * @param passSeconds  time each extra (straight-through) waypoint costs
+ * null without ground data at the take-off spot.
+ */
+export function followGround(route, ground, takeoff, altitude, { passSeconds = 0, sample = 10, dip = 1.5, slack = 3 } = {}) {
+  const zTake = ground(takeoff.lat, takeoff.lon);
+  if (zTake == null || !Number.isFinite(zTake)) return null;
+  const wps = route.waypoints;
+  // samples along the path; every original waypoint is a corner and stays
+  const S = [];
+  const zOf = (q, last) => {
+    const z = ground(q.lat, q.lon);
+    return z == null || !Number.isFinite(z) ? last : z;
+  };
+  let last = zTake;
+  let d = 0;
+  S.push({ q: wps[0], d: 0, corner: true, z: (last = zOf(wps[0], last)) });
+  for (let k = 1; k < wps.length; k++) {
+    const a = wps[k - 1];
+    const b = wps[k];
+    const L = distanceM(a, b);
+    const steps = Math.max(1, Math.ceil(L / sample));
+    for (let i = 1; i <= steps; i++) {
+      const t = i / steps;
+      const q = { lat: a.lat + (b.lat - a.lat) * t, lon: a.lon + (b.lon - a.lon) * t };
+      S.push({ q: i === steps ? b : q, d: d + L * t, corner: i === steps, z: (last = zOf(i === steps ? b : q, last)) });
+    }
+    d += L;
+  }
+  const need = S.map((x) => x.z - zTake + altitude); // wanted height above take-off
+  const chosen = [0];
+  let i = 0;
+  while (i < S.length - 1) {
+    let best = i + 1;
+    for (let j = i + 1; j < S.length; j++) {
+      let ok = true;
+      for (let k = i + 1; k < j && ok; k++) {
+        const t = (S[k].d - S[i].d) / (S[j].d - S[i].d || 1);
+        const line = need[i] + (need[j] - need[i]) * t;
+        if (line < need[k] - dip || line > need[k] + slack) ok = false;
+      }
+      if (!ok) break;
+      best = j;
+      if (S[j].corner) break;
+    }
+    chosen.push(best);
+    i = best;
+  }
+  const alt = (k) => Math.ceil(need[k] * 10 - 1e-9) / 10;
+  const waypoints = chosen.map((k) => ({ lat: S[k].q.lat, lon: wrapLon(S[k].q.lon), alt: alt(k), agl: Math.round((alt(k) - (S[k].z - zTake)) * 10) / 10 }));
+  // the height above the ground all along, between waypoints too
+  let aglMin = Infinity;
+  let aglMax = -Infinity;
+  for (let c = 1; c < chosen.length; c++) {
+    const [i0, i1] = [chosen[c - 1], chosen[c]];
+    for (let k = i0; k <= i1; k++) {
+      const t = (S[k].d - S[i0].d) / (S[i1].d - S[i0].d || 1);
+      const h = alt(i0) + (alt(i1) - alt(i0)) * t - (S[k].z - zTake);
+      aglMin = Math.min(aglMin, h);
+      aglMax = Math.max(aglMax, h);
+    }
+  }
+  if (chosen.length === 1) aglMin = aglMax = altitude;
+  const added = waypoints.length - wps.length;
+  const zs = S.map((x) => x.z);
+  const alts = waypoints.map((w) => w.alt);
+  return {
+    ...route,
+    waypoints,
+    seconds: route.seconds + added * passSeconds,
+    ground: {
+      follow: true, min: Math.min(...zs), max: Math.max(...zs), takeoff: zTake, added,
+      alt: alts[0], altMin: Math.min(...alts), altMax: Math.max(...alts), aglMin, aglMax,
+    },
   };
 }

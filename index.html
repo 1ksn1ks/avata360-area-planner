@@ -159,7 +159,7 @@
 
       <div id="opts-grid" hidden>
         <div class="grid2">
-          <label><span id="r-alt-label">Height over lowest ground (m)</span><input id="r-alt" type="number" min="5" max="500" step="1" /></label>
+          <label><span id="r-alt-label">Height above the ground (m)</span><input id="r-alt" type="number" min="5" max="500" step="1" /></label>
           <label>Line spacing (m)<input id="r-spacing" type="number" min="2" step="1" /></label>
         </div>
       </div>
@@ -197,8 +197,9 @@
           </label>
           <label class="row">Height measured from
             <select id="r-ref">
-              <option value="lowest">the lowest ground (elevation data)</option>
-              <option value="takeoff">the take-off spot</option>
+              <option value="follow">the ground below (follows hills)</option>
+              <option value="lowest">the lowest ground (flies level)</option>
+              <option value="takeoff">the take-off spot (no elevation data)</option>
             </select>
           </label>
           <label class="check"><input id="r-cross" type="checkbox" /> Crosshatch (second pass at 90°)</label>
