@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { unzipSync, zipSync, strToU8, strFromU8 } from 'fflate';
 import { makeGrid, nextTile, distanceM, inSquare, M_PER_DEG } from '../src/grid.js';
-import { planRoute } from '../src/route.js';
+import { planRoute, ROUTE_DEFAULTS } from '../src/route.js';
 import { kmzFromTemplate, inspectTemplate, genericKmz, rewriteWpml } from '../src/wpml.js';
 
 const ZG = { lat: 45.7845, lon: 15.9531 }; // a point near Zagreb
@@ -311,4 +311,35 @@ test('splitRing: equal-area strips that cover the shape', async () => {
   assert.equal(parts.length, 3);
   const areas = parts.map((q) => Math.abs(ringArea(q)));
   for (const a of areas) assert.ok(Math.abs(a - 50000 / 3) < 50, `area ${a}`);
+});
+
+test('grid flies level over the lowest ground, heights given from the take-off spot', async () => {
+  const { groundOfTile, levelOverLowest } = await import('../src/route.js');
+  const g = makeGrid({ lat: 45.8, lon: 15.99, size: 300, anchor: 'corner' });
+  const t = g.tile(0, 0);
+  // ground rises 1 m per 10 m going north from 100 m at the tile's south edge
+  const ground = (lat) => 100 + ((lat - t.south) * 111320) / 10;
+  const gr = groundOfTile(t, ground, 10);
+  assert.ok(gr.min >= 100 && gr.min < 101.5, `lowest ${gr.min}`); // sampled every ~15 m
+  assert.ok(Math.abs(gr.max - (100 + 32)) < 1, `highest ${gr.max} (tile + 10 m margin)`);
+  assert.ok(gr.at.lat - t.south < 15 / 111320);
+  const r = planRoute(t, { spacing: 100, margin: 10, direction: 'ew', startNear: gr.at });
+  // the route starts at the low (south) side, next to the lowest ground
+  assert.ok(r.waypoints[0].lat < t.south + 0.0002);
+  const lv = levelOverLowest(r, ground, gr, r.waypoints[0], 60);
+  const zStart = ground(r.waypoints[0].lat);
+  assert.ok(lv.waypoints.every((w) => w.alt === lv.waypoints[0].alt), 'level flight');
+  assert.ok(Math.abs(lv.ground.alt - (gr.min + 60 - zStart)) < 0.11);
+  assert.ok(Math.abs(lv.ground.aglMin - (gr.min + 60 - gr.max)) < 1e-9);
+  assert.equal(lv.ground.aglMax, 60);
+  // the northernmost waypoint is ~31 m up the slope: ~29 m above it
+  const north = lv.waypoints.reduce((a, b) => (b.lat > a.lat ? b : a));
+  assert.ok(Math.abs(north.agl - 29) < 1.5, `agl ${north.agl}`);
+  // no ground at the take-off spot: no levelled route
+  assert.equal(levelOverLowest(r, () => null, gr, r.waypoints[0], 60), null);
+});
+
+test('grid lines default to 100 m apart', () => {
+  assert.equal(ROUTE_DEFAULTS.spacing, 100);
+  assert.equal(ROUTE_DEFAULTS.groundRef, 'lowest');
 });

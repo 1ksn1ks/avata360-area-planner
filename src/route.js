@@ -3,8 +3,9 @@
 import { distanceM, wrapLon, tileFrame, makeGrid } from './grid.js';
 
 export const ROUTE_DEFAULTS = {
-  altitude: 60, // m above the take-off point
-  spacing: 40, // m between lines
+  altitude: 60, // m over the lowest ground in the tile (groundRef 'lowest'), or above take-off
+  groundRef: 'lowest', // 'lowest' | 'takeoff'
+  spacing: 100, // m between lines: the 360 camera sees far to both sides
   speed: 8, // m/s
   margin: 10, // m flown past the tile edge on every side, so neighbours overlap
   direction: 'auto', // 'ew' | 'ns' | 'auto' (lines along the longer side)
@@ -126,4 +127,60 @@ export function fitGridSize(where, opts, budgetSeconds, maxSize = 5000) {
     else hi = mid - 1;
   }
   return { size: lo * 10, seconds: time(lo * 10) };
+}
+
+/**
+ * The ground under a tile: its lowest point (inside the tile itself) and its
+ * highest point (anywhere the lines reach, margin included), sampled every
+ * `step` metres. null when there is no ground data there.
+ * @param ground (lat, lon) => metres | null
+ */
+export function groundOfTile(tile, ground, margin = 0, step = 15) {
+  const f = tileFrame(tile);
+  const b = f.box;
+  const w = b.x1 - b.x0 + 2 * margin;
+  const h = b.y1 - b.y0 + 2 * margin;
+  const nx = Math.max(2, Math.min(200, Math.ceil(w / step) + 1));
+  const ny = Math.max(2, Math.min(200, Math.ceil(h / step) + 1));
+  let min = Infinity;
+  let max = -Infinity;
+  let at = null;
+  for (let i = 0; i < nx; i++) {
+    for (let j = 0; j < ny; j++) {
+      const q = [b.x0 - margin + (w * i) / (nx - 1), b.y0 - margin + (h * j) / (ny - 1)];
+      const ll = f.toLL(q[0], q[1]);
+      const z = ground(ll.lat, ll.lon);
+      if (z == null || !Number.isFinite(z)) continue;
+      if (z > max) max = z;
+      if (z < min && f.inside(q)) {
+        min = z;
+        at = ll;
+      }
+    }
+  }
+  return at ? { min, max, at } : null;
+}
+
+/**
+ * Fly the whole route level, `altitude` metres over the lowest ground of the
+ * tile. DJI Fly measures heights from the take-off spot, so every waypoint
+ * gets (lowest ground + altitude − take-off ground). null without ground data
+ * at the take-off spot.
+ */
+export function levelOverLowest(route, ground, g, takeoff, altitude) {
+  const zTake = ground(takeoff.lat, takeoff.lon);
+  if (zTake == null || !Number.isFinite(zTake)) return null;
+  const top = g.min + altitude; // the flight level, metres above sea
+  const alt = Math.round((top - zTake) * 10) / 10;
+  let max = g.max;
+  const waypoints = route.waypoints.map((w) => {
+    const z = ground(w.lat, w.lon);
+    if (z != null && z > max) max = z;
+    return { ...w, alt, agl: z == null ? null : top - z };
+  });
+  return {
+    ...route,
+    waypoints,
+    ground: { min: g.min, max, takeoff: zTake, alt, aglMin: top - max, aglMax: altitude },
+  };
 }

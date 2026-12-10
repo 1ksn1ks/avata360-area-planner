@@ -2,7 +2,7 @@ import { createGlobe } from './globe.js';
 import { makeGrid, nextTile, distanceM, wrapLon, M_PER_DEG, foldRotation, boxAround, areaPlane } from './grid.js';
 import { planArea } from './area.js';
 import { ringSelfCrosses, ringArea, pointInRing } from './geom.js';
-import { planRoute, ROUTE_DEFAULTS, fitGridSize } from './route.js';
+import { planRoute, ROUTE_DEFAULTS, fitGridSize, groundOfTile, levelOverLowest } from './route.js';
 import { planStreetRoute, STREET_DEFAULTS, streetRotation } from './streets.js';
 import { loadMapData } from './osmdata.js';
 import { loadGround } from './elevation.js';
@@ -31,6 +31,7 @@ const defaults = () => ({
     speed: 6,
     battery: 15,
     maxWaypoints: 200,
+    rev: 2, // settings revision: 2 = grid lines 100 m apart by default
   },
   done: {}, // gridKey -> [tile ids]
   showGrid: true, // the grid tiles on the map (hide them to work with a drawn area)
@@ -45,6 +46,8 @@ function load() {
     const s = JSON.parse(localStorage.getItem(STORE));
     if (s && typeof s === 'object') {
       const d = defaults();
+      // the old 40 m line spacing default becomes 100 m (the 360 camera sees far to the sides)
+      if (s.route && (s.route.rev || 1) < 2 && s.route.spacing === 40) s.route.spacing = 100;
       return { ...d, ...s, route: { ...d.route, ...(s.route || {}) }, done: s.done || {} };
     }
   } catch {
@@ -97,7 +100,7 @@ function renderSummaries() {
   sum('sec-grid', g ? `${g.size} m tiles${rot ? ` · ${rot}°` : ''}${g.limit > 0 ? ` · ±${fmtM(g.limit)}` : ''}${state.showGrid === false ? ' · hidden' : ''}` : 'not set');
   const r = state.route;
   sum('sec-route', r.pattern === 'grid'
-    ? `Grid ${r.altitude} m · ${r.spacing} m apart · ${r.speed} m/s · ${r.battery} min`
+    ? `Grid ${r.altitude} m ${r.groundRef === 'lowest' ? 'over lowest ground' : 'above take-off'} · ${r.spacing} m apart · ${r.speed} m/s · ${r.battery} min`
     : `Streets ${r.streetHeight} m${r.gardens ? ` + gardens ${r.gardenHeight} m` : ''} · ${r.speed} m/s · ${r.battery} min`);
   sum('sec-template', state.template ? state.template.name : 'none loaded');
   sum('sec-area', !state.area ? 'none' : areaPlan && areaPlan.ok ? `${fmtHa(areaPlan.areaM2)} · ${areaPlan.pieces.length === 1 ? '1 flight' : `${areaPlan.pieces.length} flights`}` : fmtHa(state.area.areaM2 || 0));
@@ -295,7 +298,7 @@ function drawRoute() {
       properties: {
         kind: k === 0 ? 'start' : k === coords.length - 1 ? 'end' : 'wp',
         // height above the ground below, then the number DJI Fly shows (above take-off)
-        alt: streets ? `${Math.round(currentRoute.waypoints[k].agl)} m · DJI ${Math.round(currentRoute.waypoints[k].alt)}` : '',
+        alt: currentRoute.waypoints[k].agl != null ? `${Math.round(currentRoute.waypoints[k].agl)} m · DJI ${Math.round(currentRoute.waypoints[k].alt)}` : '',
       },
       geometry: { type: 'Point', coordinates: c },
     }));
@@ -812,6 +815,34 @@ function routeOpts() {
   };
 }
 
+// Grid pattern: the ground under the tile, when heights are measured from its lowest point.
+async function gridGround(box) {
+  const r = state.route;
+  if (r.groundRef !== 'lowest') return { ground: null, note: null };
+  const here = r.takeoff === 'here' && userLoc;
+  try {
+    const pad = 0.0006;
+    const ground = await loadGround({ south: box.south - pad, north: box.north + pad, west: box.west - pad, east: box.east + pad }, here ? [userLoc] : []);
+    return { ground, note: null };
+  } catch (err) {
+    return { ground: null, note: `Ground heights failed (${err.message}). The height is above the take-off spot instead.` };
+  }
+}
+
+// One lawnmower flight. With ground heights it flies level, the set height over
+// the lowest ground in the tile, and starts at the line end nearest that spot.
+function gridPlan(t, ground) {
+  const r = state.route;
+  const here = r.takeoff === 'here' && userLoc;
+  const opts = routeOpts();
+  const g = ground && r.groundRef === 'lowest' ? groundOfTile(t, ground, r.margin) : null;
+  if (g && !here) opts.startNear = g.at;
+  const route = { ...planRoute(t, opts), pattern: 'grid' };
+  if (!g) return { ...route, noGround: r.groundRef === 'lowest' };
+  const level = levelOverLowest(route, ground, g, here ? userLoc : route.waypoints[0], r.altitude);
+  return level ? { ...level, pattern: 'grid' } : { ...route, noGround: true };
+}
+
 function selectTile(id, fit = true) {
   state.selected = id;
   save();
@@ -871,8 +902,17 @@ async function refreshRoute() {
 
   if (state.route.pattern === 'grid') {
     currentData = null;
+    let gg = { ground: null, note: null };
+    if (state.route.groundRef === 'lowest') {
+      currentRoute = null;
+      drawRoute();
+      renderTileInfo(t, 'Loading ground heights…');
+      gg = await gridGround(t);
+      if (token !== routeToken) return;
+    }
     try {
-      currentRoute = { ...planRoute(t, routeOpts()), pattern: 'grid' };
+      currentRoute = gridPlan(t, gg.ground);
+      routeNote = gg.note || (currentRoute.noGround ? 'No ground heights for this place. The height is above the take-off spot instead.' : null);
     } catch (err) {
       currentRoute = null;
       toast(err.message, true);
@@ -1003,9 +1043,26 @@ function renderTileInfo(t, loading = null) {
       ['Waypoints', String(r.waypoints.length)],
       ['Route length', fmtM(r.lengthM)],
     ];
-    if (userLoc) rows.push(['To and from you', fmtM(r.approachM)]);
-    rows.push(['Flight time (est.)', fmtT(r.seconds)]);
-    if (s.altitude > 120) warn.push(['', 'Above 120 m: over the legal limit in the EU and most countries.']);
+    const gr = r.ground;
+    if (gr) {
+      rows.push(
+        ['Above the ground', `${Math.round(gr.aglMin)}–${Math.round(gr.aglMax)} m`],
+        ['DJI Fly height', `${Math.round(gr.alt)} m`],
+        ['Ground', `rises ${Math.round(gr.max - gr.min)} m across ${t.area ? 'this flight' : 'the tile'}`],
+      );
+    } else {
+      rows.push(['DJI Fly height', `${s.altitude} m (above take-off)`]);
+    }
+    rows.push(['Take off at', s.takeoff === 'here' && userLoc ? 'where you are now' : 'the green start point']);
+    if (userLoc && s.takeoff === 'here') rows.push(['To and from you', fmtM(r.approachM)]);
+    rows.push(['Flight time (est.)', `${fmtT(r.seconds)} of your ${s.battery} min`]);
+    const low = s.houseHeight + s.clearance;
+    if (gr && gr.aglMin < low) {
+      warn.push(['bad', `The ground rises ${Math.round(gr.max - gr.min)} m across this ${t.area ? 'flight' : 'tile'}: over its highest point the drone is only ${Math.max(0, Math.round(gr.aglMin))} m up (houses ${s.houseHeight} m + ${s.clearance} m clearance = ${low} m). Raise the height or use smaller tiles.`]);
+    }
+    if (gr ? gr.aglMax > 120 : s.altitude > 120) warn.push(['', 'More than 120 m above the ground: over the legal limit in the EU and most countries.']);
+    if (routeNote) warn.push(['bad', routeNote]);
+    if (s.takeoff === 'here' && !userLoc) warn.push(['bad', 'Take off "where I am now" needs location on (top right). Using the green start point.']);
   }
   $('t-stats').innerHTML = rows.map(([a, b]) => `<dt>${a}</dt><dd>${esc(b)}</dd>`).join('');
 
@@ -1018,7 +1075,8 @@ function renderTileInfo(t, loading = null) {
   if (userLoc) {
     const far = Math.max(...r.waypoints.map((w) => distanceM(userLoc, w)));
     if (far > 500 && distanceM(userLoc, t.center) < 2000) warn.push(['', `The route goes ${fmtM(far)} from you. Keep the drone in sight.`]);
-  } else {
+  } else if (!(r.pattern === 'grid' && r.ground)) {
+    // (a grid levelled over the lowest ground starts next to that spot instead)
     warn.push(['', 'Turn on location (top right) so the route starts nearest you.']);
   }
   if (!state.template) warn.push(['', 'No DJI Fly template loaded. The KMZ will be generic WPML, and DJI Fly will probably not open it.']);
@@ -1110,9 +1168,10 @@ async function computeArea(key) {
   const budget = 0.95 * state.route.battery * 60; // a little kept for reaching the start
   try {
     if (state.route.pattern === 'grid') {
-      const opts = routeOpts();
-      const found = planArea(ring, (t) => ({ ...planRoute(t, opts), pattern: 'grid' }), budget);
-      return { ...found, key, ok: true, data: null, note: null };
+      const gg = await gridGround(box);
+      const found = planArea(ring, (t) => gridPlan(t, gg.ground), budget);
+      const noGround = found.routes.some((r) => r.noGround);
+      return { ...found, key, ok: true, data: null, note: gg.note || (noGround ? 'No ground heights for this place. The height is above the take-off spot instead.' : null) };
     }
     const data = await loadMapData(box, 80);
     const opts = streetOpts();
@@ -1423,7 +1482,15 @@ function showPattern() {
   const streets = state.route.pattern === 'streets';
   $('opts-streets').hidden = !streets;
   $('opts-grid').hidden = streets;
+  $('r-alt-label').textContent = state.route.groundRef === 'lowest' ? 'Height over lowest ground (m)' : 'Height above take-off (m)';
 }
+$('r-ref').value = state.route.groundRef;
+$('r-ref').addEventListener('change', () => {
+  state.route.groundRef = $('r-ref').value;
+  save();
+  showPattern();
+  refreshRoute();
+});
 $('r-pattern').value = state.route.pattern;
 showPattern();
 $('r-pattern').addEventListener('change', () => {

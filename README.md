@@ -145,11 +145,21 @@ Past that size, garden lines get dropped and coverage falls. More speed is the o
 
 Back-and-forth lines over the tile plus an **edge overlap** past every side, so neighbouring
 tiles overlap. Lines run along the longer side unless you choose otherwise. **Crosshatch**
-adds a second pass at 90°. With location on, the route starts at the corner nearest you.
-Warnings show when the route goes over your waypoint limit or battery budget, goes above
-120 m, or is far from you.
+adds a second pass at 90°. Lines are **100 m apart** by default: the 360 camera sees far to
+both sides, so wide spacing still covers the ground, and the flights are short.
 
-Altitude is relative to the take-off point (DJI Fly's waypoint height mode), not the ground.
+**Height** is measured from the **lowest ground in the tile** by default (free elevation data,
+roughly 30 m resolution): the drone flies level at the set height over that lowest point, so
+it is closer to the ground where the tile is higher. The route starts at the line end nearest
+the lowest spot; take off at the green start point. DJI Fly measures heights from the take-off
+spot, so the app works out the number it needs (shown as "DJI Fly height", and per waypoint
+on the map as "metres above the ground · DJI height"). A warning shows when the highest
+ground comes within the typical house height + clearance of the drone. Choose **Height
+measured from: the take-off spot** for the old behaviour (no elevation data, the height is
+simply above take-off).
+
+Other warnings show when the route goes over your waypoint limit or battery budget, goes more
+than 120 m above the ground, or is far from you.
 
 ## Getting the mission onto the drone
 

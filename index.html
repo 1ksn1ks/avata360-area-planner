@@ -83,12 +83,6 @@
         <label class="check"><input id="s-service" type="checkbox" /> Service roads (driveways, car parks)</label>
         <label class="check"><input id="s-ped" type="checkbox" /> Pedestrian streets and squares (often crowded)</label>
         <label class="check"><input id="s-terrain" type="checkbox" /> Follow the ground (elevation data)</label>
-        <label class="row">Take off from
-          <select id="s-takeoff">
-            <option value="start">the green start point of the route</option>
-            <option value="here">where I am now (location on)</option>
-          </select>
-        </label>
         <p class="hint">Heights are relative to the take-off spot, and the drone must take off there. Houses
           without a known height count as the typical height. Each waypoint is raised over any house within
           the check distance, plus the clearance.</p>
@@ -96,7 +90,7 @@
 
       <div id="opts-grid" hidden>
         <div class="grid2">
-          <label>Altitude (m)<input id="r-alt" type="number" min="5" max="500" step="1" /></label>
+          <label><span id="r-alt-label">Height over lowest ground (m)</span><input id="r-alt" type="number" min="5" max="500" step="1" /></label>
           <label>Line spacing (m)<input id="r-spacing" type="number" min="2" step="1" /></label>
           <label>Edge overlap (m)<input id="r-margin" type="number" min="0" step="1" /></label>
         </div>
@@ -107,10 +101,24 @@
             <option value="ns">north – south</option>
           </select>
         </label>
+        <label class="row">Height measured from
+          <select id="r-ref">
+            <option value="lowest">the lowest ground in the tile (elevation data)</option>
+            <option value="takeoff">the take-off spot</option>
+          </select>
+        </label>
         <label class="check"><input id="r-cross" type="checkbox" /> Crosshatch (second pass at 90°)</label>
-        <p class="hint">Altitude is above the take-off point, not above the ground under the drone. On a hill, take off from the high side or add height.</p>
+        <p class="hint">From the lowest ground: the drone flies level at that height over the tile's lowest
+          point, so it is lower over higher ground. The app turns it into the height DJI Fly needs (above
+          the take-off spot) and warns when a hill comes too close.</p>
       </div>
 
+      <label class="row">Take off from
+        <select id="s-takeoff">
+          <option value="start">the green start point of the route</option>
+          <option value="here">where I am now (location on)</option>
+        </select>
+      </label>
       <div class="grid2 common">
         <label>Speed (m/s)<input id="r-speed" type="number" min="1" max="15" step="0.5" /></label>
         <label>Battery budget (min)<input id="r-battery" type="number" min="1" step="1" /></label>
