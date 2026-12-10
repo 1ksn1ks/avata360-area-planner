@@ -27,6 +27,7 @@ export function migrate(s) {
   if (!Array.isArray(out.trash)) out.trash = [];
   if (!Array.isArray(out.history)) out.history = [];
   if (!out.grids || typeof out.grids !== 'object') out.grids = {};
+  out.categories = uniqueNames([...(Array.isArray(out.categories) ? out.categories : []), ...out.areas.map((a) => a.category)]);
   if (out.activeArea && !out.areas.some((a) => a.id === out.activeArea)) out.activeArea = null;
   return out;
 }
@@ -132,6 +133,7 @@ export function mergeProjects(mine, theirs) {
   const seen = new Set(out.history.map((e) => e.id));
   out.history = [...out.history, ...th.history.filter((e) => !seen.has(e.id))].sort((x, y) => (x.t < y.t ? -1 : x.t > y.t ? 1 : 0)).slice(-HISTORY_MAX);
   if (!out.grid && th.grid) out.grid = th.grid;
+  out.categories = uniqueNames([...out.categories, ...th.categories, ...out.areas.map((a) => a.category)]);
   return { state: out, added, updated, flownAdded };
 }
 
@@ -146,7 +148,7 @@ export function areasToGeoJSON(areas, extra = []) {
     features: [
       ...areas.map((a) => ({
         type: 'Feature',
-        properties: { kind: 'area', id: a.id, name: a.name, areaM2: Math.round(a.areaM2 || 0), flights: a.flights || 0, flown: (a.done || []).length, created: a.created, updated: a.updated },
+        properties: { kind: 'area', id: a.id, name: a.name, category: a.category || '', areaM2: Math.round(a.areaM2 || 0), flights: a.flights || 0, flown: (a.done || []).length, created: a.created, updated: a.updated },
         geometry: { type: 'Polygon', coordinates: [closed(a.ring)] },
       })),
       ...extra,
@@ -154,17 +156,34 @@ export function areasToGeoJSON(areas, extra = []) {
   };
 }
 
+// the text of a KML <name> element (CDATA kept as it is, entities decoded otherwise)
+function kmlText(el) {
+  if (!el) return null;
+  const inner = el.replace(/^<name>|<\/name>$/gi, '');
+  const cdata = /<!\[CDATA\[/.test(inner);
+  const raw = inner.replace(/<!\[CDATA\[|\]\]>/g, '').trim();
+  return (cdata ? raw : unxml(raw)) || null;
+}
 const unxml = (s) => s.replace(/&(lt|gt|quot|apos|amp);/g, (m, e) => ({ lt: '<', gt: '>', quot: '"', apos: "'", amp: '&' }[e]));
 const xml = (s) => String(s).replace(/[<>&'"]/g, (c) => ({ '<': '&lt;', '>': '&gt;', '&': '&amp;', "'": '&apos;', '"': '&quot;' }[c]));
 
 /** The saved areas as KML (Google Earth, QGIS, most map apps). */
 export function areasToKML(areas, name = 'Avata Tiles areas') {
-  const marks = areas.map((a) => `    <Placemark>
+  const mark = (a) => `    <Placemark>
       <name>${xml(a.name)}</name>
       <description>${xml(`${((a.areaM2 || 0) / 1e4).toFixed(1)} ha, ${(a.done || []).length} of ${a.flights || 0} flights flown`)}</description>
       <styleUrl>#area</styleUrl>
       <Polygon><outerBoundaryIs><LinearRing><coordinates>${closed(a.ring).map(([lon, lat]) => `${lon},${lat},0`).join(' ')}</coordinates></LinearRing></outerBoundaryIs></Polygon>
-    </Placemark>`).join('\n');
+    </Placemark>`;
+  // one folder per category (Google Earth shows them as folders); uncategorised at the top level
+  const cats = uniqueNames(areas.map((a) => a.category));
+  const marks = [
+    ...areas.filter((a) => !a.category).map(mark),
+    ...cats.map((c) => `    <Folder>
+      <name>${xml(c)}</name>
+${areas.filter((a) => a.category === c).map(mark).join('\n')}
+    </Folder>`),
+  ].join('\n');
   return `<?xml version="1.0" encoding="UTF-8"?>
 <kml xmlns="http://www.opengis.net/kml/2.2">
   <Document>
@@ -190,24 +209,37 @@ export function shapesFromText(text, fallbackName = 'Imported') {
       const g = f && f.geometry;
       if (!g) continue;
       const name = (f.properties && (f.properties.name || f.properties.Name || f.properties.title)) || null;
+      const category = cleanName((f.properties && (f.properties.category || f.properties.Category || f.properties.folder)) || '');
       const polys = g.type === 'Polygon' ? [g.coordinates] : g.type === 'MultiPolygon' ? g.coordinates : [];
       polys.forEach((p, k) => {
-        if (p && p[0]) out.push({ name: name ? (polys.length > 1 ? `${name} ${k + 1}` : name) : null, ring: p[0].map((c) => [c[0], c[1]]) });
+        if (p && p[0]) out.push({ name: name ? (polys.length > 1 ? `${name} ${k + 1}` : name) : null, ring: p[0].map((c) => [c[0], c[1]]), category });
       });
     }
   } else if (/<kml[\s>]/i.test(t)) {
-    const marks = t.match(/<Placemark[\s>][\s\S]*?<\/Placemark>/gi) || [];
-    for (const m of marks) {
-      const nm = m.match(/<name>([\s\S]*?)<\/name>/i);
-      const cdata = nm && /<!\[CDATA\[/.test(nm[1]);
-      const raw = nm ? nm[1].replace(/<!\[CDATA\[|\]\]>/g, '').trim() : null;
-      const name = raw && !cdata ? unxml(raw) : raw;
+    // walk folders and placemarks in order: a placemark's category is its innermost named folder
+    const folders = [];
+    const tokens = t.match(/<Folder[\s>]|<\/Folder>|<Placemark[\s>][\s\S]*?<\/Placemark>|<name>[\s\S]*?<\/name>/gi) || [];
+    for (const m of tokens) {
+      if (/^<Folder/i.test(m)) {
+        folders.push(null);
+        continue;
+      }
+      if (/^<\/Folder/i.test(m)) {
+        folders.pop();
+        continue;
+      }
+      if (/^<name>/i.test(m)) {
+        if (folders.length && folders[folders.length - 1] === null) folders[folders.length - 1] = kmlText(m);
+        continue;
+      }
+      const category = [...folders].reverse().find((f) => f) || '';
+      const name = kmlText(m.match(/<name>[\s\S]*?<\/name>/i)?.[0]);
       const bounds = m.match(/<outerBoundaryIs>[\s\S]*?<\/outerBoundaryIs>/gi) || [];
       bounds.forEach((b, k) => {
         const c = b.match(/<coordinates>([\s\S]*?)<\/coordinates>/i);
         if (!c) return;
         const ring = c[1].trim().split(/\s+/).map((p) => p.split(',').map(Number)).filter((p) => p.length >= 2).map((p) => [p[0], p[1]]);
-        out.push({ name: name ? (bounds.length > 1 ? `${name} ${k + 1}` : name) : null, ring });
+        out.push({ name: name ? (bounds.length > 1 ? `${name} ${k + 1}` : name) : null, ring, category });
       });
     }
   } else {
@@ -215,4 +247,93 @@ export function shapesFromText(text, fallbackName = 'Imported') {
   }
   if (!out.length) throw new Error('No polygons found in that file.');
   return out.map((s, k) => ({ ...s, name: s.name || (out.length > 1 ? `${fallbackName} ${k + 1}` : fallbackName) }));
+}
+
+// ---------- categories, search and sorting ----------
+
+/** Lower case, no accents (č → c, đ → d): for search and for comparing names. */
+export const fold = (x) => String(x || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/đ/g, 'd').replace(/Đ/g, 'd').toLowerCase().trim();
+
+/** A category name as stored: trimmed, single spaces, at most 40 characters. */
+export const cleanName = (x) => String(x || '').replace(/\s+/g, ' ').trim().slice(0, 40);
+
+/** Distinct non-empty names (first spelling wins, case and accents ignored), sorted. */
+function uniqueNames(list) {
+  const seen = new Map();
+  for (const n of list.map(cleanName)) if (n && !seen.has(fold(n))) seen.set(fold(n), n);
+  return [...seen.values()].sort((a, b) => a.localeCompare(b));
+}
+
+/** Every category with the number of areas in it, by name. */
+export function categoryList(state) {
+  return uniqueNames([...(state.categories || []), ...state.areas.map((a) => a.category)]).map((name) => ({
+    name,
+    count: state.areas.filter((a) => a.category === name).length,
+  }));
+}
+
+/** Add a category (or find the one already called that). Returns its name as stored. */
+export function addCategory(state, name) {
+  const n = cleanName(name);
+  if (!n) throw new Error('A category needs a name.');
+  const have = state.categories.find((c) => fold(c) === fold(n));
+  if (have) return have;
+  state.categories = uniqueNames([...state.categories, n]);
+  return n;
+}
+
+/** Rename a category on every area in it. Renaming onto an existing name joins the two. */
+export function renameCategory(state, from, to) {
+  const n = cleanName(to);
+  if (!n) throw new Error('A category needs a name.');
+  const other = state.categories.find((c) => fold(c) === fold(n) && c !== from);
+  const target = other || n;
+  for (const a of [...state.areas, ...state.trash]) if (a.category === from) a.category = target;
+  state.categories = uniqueNames([...state.categories.filter((c) => c !== from), target]);
+  return target;
+}
+
+/** Remove a category; its areas become uncategorised (nothing is deleted). Returns how many. */
+export function deleteCategory(state, name) {
+  let n = 0;
+  for (const a of state.areas) {
+    if (a.category === name) {
+      a.category = '';
+      n++;
+    }
+  }
+  for (const a of state.trash) if (a.category === name) a.category = '';
+  state.categories = state.categories.filter((c) => c !== name);
+  return n;
+}
+
+export const SORTS = {
+  new: 'Newest first',
+  old: 'Oldest first',
+  name: 'Name A–Z',
+  big: 'Largest first',
+  todo: 'Least flown first',
+};
+
+/**
+ * The areas to show: those matching every word of the search (in the name or
+ * category, accents ignored) and the category ('*' all, '' uncategorised),
+ * in the chosen order.
+ */
+export function viewAreas(areas, { q = '', cat = '*', sort = 'new' } = {}) {
+  const words = fold(q).split(/\s+/).filter(Boolean);
+  const list = areas.filter((a) => {
+    if (cat !== '*' && (a.category || '') !== cat) return false;
+    const hay = fold(`${a.name} ${a.category || ''}`);
+    return words.every((w) => hay.includes(w));
+  });
+  const share = (a) => (a.flights ? (a.done || []).length / a.flights : 0);
+  const by = {
+    new: (a, b) => String(b.created || '').localeCompare(String(a.created || '')),
+    old: (a, b) => String(a.created || '').localeCompare(String(b.created || '')),
+    name: (a, b) => a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: 'base' }),
+    big: (a, b) => (b.areaM2 || 0) - (a.areaM2 || 0),
+    todo: (a, b) => share(a) - share(b) || (b.areaM2 || 0) - (a.areaM2 || 0),
+  }[sort] || (() => 0);
+  return list.sort(by);
 }

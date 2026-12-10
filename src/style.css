@@ -183,3 +183,22 @@ h3.sub { margin: 12px 0 4px; font-size: 11px; letter-spacing: 0.12em; color: var
 .history:empty::before { content: "Nothing yet. Drawing areas, marking flights flown and making grids show up here."; color: var(--muted); }
 .linkbtn { background: none; border: 0; color: var(--accent); padding: 4px 0; font-size: 12px; }
 #d-undo { width: 100%; margin-top: 4px; }
+
+/* area search, categories */
+.atools { margin: 8px 0 4px; }
+.atools input[type="search"] { width: 100%; margin-bottom: 6px; }
+.atools .grid2 { margin-bottom: 0; }
+.alist { max-height: 340px; overflow-y: auto; }
+.agroup { display: flex; align-items: center; gap: 6px; margin: 6px 0 2px; padding: 2px 2px; background: none; border: 0; color: var(--muted);
+  font-size: 11px; letter-spacing: 0.08em; text-transform: uppercase; font-weight: 600; cursor: pointer; width: 100%; text-align: left; }
+.agroup .n { font-weight: 400; letter-spacing: 0; }
+.agroup .gchev { transition: transform 0.15s; display: inline-block; width: 10px; }
+.agroup.closed .gchev { transform: rotate(-90deg); }
+.catlist { display: flex; flex-direction: column; gap: 4px; margin: 8px 0; }
+.catlist:empty::before { content: "No categories yet."; color: var(--muted); font-size: 12px; }
+.catrow { display: flex; gap: 6px; align-items: center; }
+.catrow input { flex: 1; min-width: 0; padding: 4px 7px; }
+.catrow .n { color: var(--muted); font-size: 11px; white-space: nowrap; }
+.catrow button { padding: 3px 8px; font-size: 12px; }
+.addcat input { flex: 1; min-width: 0; }
+#a-catrow { margin-top: 8px; }

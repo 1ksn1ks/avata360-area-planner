@@ -65,6 +65,21 @@ of its flights are flown. Tap a row (or the dashed outline on the map) to open t
 name to rename it. **Delete this area** removes the open one; it goes to the trash, and
 **Restore** in the history brings it back.
 
+With many areas:
+
+- **Search** (from 2 areas on): every word must match the name or the category; case and
+  accents don't matter (`salata` finds Šalata).
+- **Categories**: name your own. Pick one for the open area under **Category of the open area**
+  (or **New category…** there). **Categories** at the bottom of the card renames a category
+  (every area in it follows; renaming onto an existing name joins the two), deletes one (its
+  areas stay, uncategorised) or adds one. While one category is shown, new drawings go into it.
+- **Show**: all categories, grouped (tap a group's title to fold it), one category, or the
+  uncategorised areas. The map shows the same areas as the list.
+- **Order**: newest, oldest, name (Area 9 before Area 10), largest, or least flown first.
+
+Categories travel with the shapes: a `category` property in GeoJSON, and folders in KML
+(Google Earth folders come back in as categories).
+
 ## Project & history
 
 Everything is saved in this browser as you work. The **Project & history** card is for keeping and

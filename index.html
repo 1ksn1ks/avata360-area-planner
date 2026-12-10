@@ -50,7 +50,15 @@
     <section class="card" id="sec-area">
       <h2>CUSTOM AREA</h2>
       <p class="hint">Draw any shape on the map. It is planned as one flight, or cut into as few flights as your battery needs. Every area you draw is kept here.</p>
+      <div id="a-tools" class="atools" hidden>
+        <input id="a-search" type="search" placeholder="Search areas (name or category)" autocomplete="off" />
+        <div class="grid2">
+          <select id="a-cat" title="Show one category"></select>
+          <select id="a-sort" title="Order"></select>
+        </div>
+      </div>
       <div id="a-list" class="alist"></div>
+      <p id="a-count" class="note" hidden></p>
       <div class="btns">
         <button id="a-draw" type="button">Draw area</button>
         <button id="a-undo" type="button" hidden>Undo point</button>
@@ -58,8 +66,20 @@
         <button id="a-cancel" type="button" hidden>Cancel</button>
         <button id="a-clear" type="button" hidden>Delete this area</button>
       </div>
+      <label id="a-catrow" class="row" hidden>Category of the open area
+        <select id="a-setcat"></select>
+      </label>
       <p id="a-note" class="note"></p>
       <div id="a-flights" class="chips"></div>
+      <details id="a-cats">
+        <summary>Categories</summary>
+        <div id="a-catlist" class="catlist"></div>
+        <div class="pair addcat">
+          <input id="a-newcat" type="text" maxlength="40" placeholder="New category name" />
+          <button id="a-addcat" type="button">Add</button>
+        </div>
+        <p class="hint">Rename a category here and every area in it follows. Deleting a category keeps its areas (they become uncategorised).</p>
+      </details>
     </section>
 
     <section class="card" id="sec-route">

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { migrate, logEvent, nextAreaName, checkRing, exportProject, readProject, mergeProjects, areasToGeoJSON, areasToKML, shapesFromText } from '../src/project.js';
+import { migrate, logEvent, nextAreaName, checkRing, exportProject, readProject, mergeProjects, areasToGeoJSON, areasToKML, shapesFromText, categoryList, addCategory, renameCategory, deleteCategory, viewAreas, fold } from '../src/project.js';
 
 // about 150 × 110 m near Zagreb
 const RING = [[15.99, 45.82], [15.992, 45.82], [15.992, 45.821], [15.99, 45.821]];
@@ -113,4 +113,62 @@ test('shapes from other apps: multipolygons, bare geometry, KML with CDATA names
   assert.equal(k[0].ring.length, 5);
   assert.throws(() => shapesFromText('hello'), /Not a GeoJSON or KML/);
   assert.throws(() => shapesFromText('{"type":"FeatureCollection","features":[]}'), /No polygons/);
+});
+
+const A = (name, category, extra = {}) => ({ id: name, name, category, ring: RING, flights: 2, done: [], areaM2: 1000, ...extra });
+
+test('categories: add, rename (and join), delete keeps the areas', () => {
+  const s = migrate({ done: {}, areas: [A('Park', 'Parks'), A('Lake', 'parks '), A('School', '')], categories: ['Schools'] });
+  assert.deepEqual(categoryList(s), [{ name: 'Parks', count: 1 }, { name: 'Schools', count: 0 }], 'case-blind, trimmed');
+  assert.equal(addCategory(s, '  schools '), 'Schools', 'an existing one is found');
+  assert.equal(addCategory(s, 'Fields'), 'Fields');
+  assert.throws(() => addCategory(s, '   '), /needs a name/);
+  s.areas[1].category = 'Parks';
+  assert.equal(renameCategory(s, 'Parks', 'Green'), 'Green');
+  assert.deepEqual(s.areas.map((a) => a.category), ['Green', 'Green', '']);
+  assert.equal(renameCategory(s, 'Green', 'fields'), 'Fields', 'renaming onto another joins them');
+  assert.deepEqual(categoryList(s).map((c) => `${c.name}:${c.count}`), ['Fields:2', 'Schools:0']);
+  assert.equal(deleteCategory(s, 'Fields'), 2);
+  assert.equal(s.areas.length, 3, 'no area deleted');
+  assert.deepEqual(categoryList(s).map((c) => c.name), ['Schools']);
+});
+
+test('search ignores case and accents; filter by category; sort', () => {
+  assert.equal(fold('Čučkovićeva Đurđa'), 'cuckoviceva durda');
+  const areas = [
+    A('Šalata park', 'Parks', { created: '2026-12-01', areaM2: 500, done: [1, 2] }),
+    A('Maksimir', 'Parks', { created: '2026-12-03', areaM2: 3000, done: [1] }),
+    A('Old school', 'Schools', { created: '2026-12-02', areaM2: 1000 }),
+    A('Area 10', '', { created: '2026-12-04', areaM2: 10 }),
+    A('Area 9', '', { created: '2026-12-05', areaM2: 20 }),
+  ];
+  const names = (o) => viewAreas(areas, o).map((a) => a.name);
+  assert.deepEqual(names({ q: 'salata' }), ['Šalata park']);
+  assert.deepEqual(names({ q: 'PARK' }), ['Maksimir', 'Šalata park'], 'category matches too');
+  assert.deepEqual(names({ q: 'old sch' }), ['Old school'], 'every word must match');
+  assert.deepEqual(names({ cat: '' }), ['Area 9', 'Area 10']);
+  assert.deepEqual(names({ cat: 'Parks', sort: 'old' }), ['Šalata park', 'Maksimir']);
+  assert.deepEqual(names({ cat: '', sort: 'name' }), ['Area 9', 'Area 10'], 'numbers in order');
+  assert.deepEqual(names({ sort: 'big' })[0], 'Maksimir');
+  assert.deepEqual(names({ sort: 'todo' }).slice(-2), ['Maksimir', 'Šalata park'], 'most flown last');
+});
+
+test('categories travel with the shapes: GeoJSON property, KML folders', () => {
+  const areas = [A('Park', 'Parks & gardens'), A('Loose', '')];
+  const gj = shapesFromText(JSON.stringify(areasToGeoJSON(areas)));
+  assert.deepEqual(gj.map((s) => [s.name, s.category]), [['Park', 'Parks & gardens'], ['Loose', '']]);
+  const kml = areasToKML(areas);
+  assert.match(kml, /<Folder>\s*<name>Parks &amp; gardens<\/name>/);
+  const back = shapesFromText(kml);
+  assert.deepEqual(back.map((s) => [s.name, s.category]).sort(), [['Loose', ''], ['Park', 'Parks & gardens']]);
+  // nested folders: the innermost named one
+  const nested = `<kml><Document><name>Doc</name><Folder><name>Zagreb</name><Folder><name>Hills</name>
+    <Placemark><name>A</name><Polygon><outerBoundaryIs><LinearRing><coordinates>1,1 2,1 2,2 1,1</coordinates></LinearRing></outerBoundaryIs></Polygon></Placemark>
+    </Folder><Placemark><name>B</name><Polygon><outerBoundaryIs><LinearRing><coordinates>1,1 2,1 2,2 1,1</coordinates></LinearRing></outerBoundaryIs></Polygon></Placemark></Folder></Document></kml>`;
+  assert.deepEqual(shapesFromText(nested).map((s) => `${s.name}:${s.category}`), ['A:Hills', 'B:Zagreb']);
+});
+
+test('merging joins the category lists', () => {
+  const { state } = mergeProjects(migrate({ done: {}, categories: ['Parks'] }), migrate({ done: {}, categories: ['parks', 'Roofs'], areas: [A('X', 'Fields')] }));
+  assert.deepEqual(state.categories, ['Fields', 'Parks', 'Roofs']);
 });

@@ -6,7 +6,7 @@ import { planRoute, ROUTE_DEFAULTS, fitGridSize, groundOfTile, levelOverLowest }
 import { planStreetRoute, STREET_DEFAULTS, streetRotation } from './streets.js';
 import { loadMapData } from './osmdata.js';
 import { loadGround } from './elevation.js';
-import { migrate, logEvent, nextAreaName, checkRing, exportProject, readProject, mergeProjects, areasToGeoJSON, areasToKML, shapesFromText, newId } from './project.js';
+import { migrate, logEvent, nextAreaName, checkRing, exportProject, readProject, mergeProjects, areasToGeoJSON, areasToKML, shapesFromText, newId, categoryList, addCategory, renameCategory, deleteCategory, viewAreas, SORTS } from './project.js';
 import { kmzFromTemplate, inspectTemplate, genericKmz, routeKml } from './wpml.js';
 
 const STORE = 'avata-tiles:v1';
@@ -43,6 +43,8 @@ const defaults = () => ({
   history: [], // { id, t, kind, text, data }: what was done, oldest first
   grids: {}, // gridKey -> grid settings, for every grid made (to bring one back)
   projectName: 'My project',
+  categories: [], // category names the user made (areas carry theirs in area.category)
+  areaView: { cat: '*', sort: 'new', closed: [] }, // the area list: category shown ('*' all, '' none), order, folded groups
   selected: null, // a grid tile id, or 'area:N' for flight N of the drawn area
   view: null,
   template: null, // { name, b64 }
@@ -55,7 +57,7 @@ function load() {
       const d = defaults();
       // the old 40 m line spacing default becomes 100 m (the 360 camera sees far to the sides)
       if (s.route && (s.route.rev || 1) < 2 && s.route.spacing === 40) s.route.spacing = 100;
-      return migrate({ ...d, ...s, route: { ...d.route, ...(s.route || {}) }, done: s.done || {} });
+      return migrate({ ...d, ...s, route: { ...d.route, ...(s.route || {}) }, done: s.done || {}, areaView: { ...d.areaView, ...(s.areaView || {}) } });
     }
   } catch {
     // fall through to defaults
@@ -503,8 +505,9 @@ map.on('click', (e) => {
     if (n >= 0) return selectTile(`area:${n + 1}`, false);
   }
   // another saved area: open it
+  const shown = visibleAreaIds();
   for (const o of state.areas) {
-    if (o.id === state.activeArea) continue;
+    if (o.id === state.activeArea || !shown.has(o.id)) continue;
     const plane = areaPlane(o.ring);
     if (pointInRing(plane.toXY(e.lngLat.lng, e.lngLat.lat), o.ring.map(([lon, lat]) => plane.toXY(lon, lat)))) return openArea(o.id, false);
   }
@@ -1335,8 +1338,9 @@ function drawArea() {
   const feats = [];
   const labels = [];
   // the other saved areas: faint, with their names; tap one to open it
+  const shown = visibleAreaIds();
   for (const o of state.areas) {
-    if (o.id === state.activeArea) continue;
+    if (o.id === state.activeArea || !shown.has(o.id)) continue;
     const allFlown = o.flights > 0 && o.done.length >= o.flights;
     feats.push({ type: 'Feature', properties: { selected: false, flown: allFlown, other: true }, geometry: { type: 'Polygon', coordinates: [[...o.ring, o.ring[0]]] } });
     const b = ringBounds(o.ring);
@@ -1422,30 +1426,196 @@ function renderAreaCard(busy = null) {
   renderSummaries();
 }
 
+let areaQuery = ''; // the area search (not saved)
+
+/** The saved areas the list and the map show now (search + category). */
+function visibleAreaIds() {
+  return new Set(viewAreas(state.areas, { q: areaQuery, cat: state.areaView.cat }).map((a) => a.id));
+}
+
+function fillSelect(sel, options, value) {
+  sel.innerHTML = '';
+  for (const [v, label] of options) {
+    const o = document.createElement('option');
+    o.value = v;
+    o.textContent = label;
+    sel.appendChild(o);
+  }
+  sel.value = value;
+}
+
+function areaRow(a) {
+  const row = document.createElement('div');
+  row.className = 'arow' + (a.id === state.activeArea ? ' active' : '');
+  const name = document.createElement('input');
+  name.type = 'text';
+  name.value = a.name;
+  name.maxLength = 80;
+  name.title = 'Rename';
+  name.addEventListener('click', (e) => e.stopPropagation());
+  name.addEventListener('change', () => renameArea(a.id, name.value));
+  name.addEventListener('keydown', (e) => { if (e.key === 'Enter') name.blur(); });
+  const meta = document.createElement('span');
+  const allFlown = a.flights > 0 && a.done.length >= a.flights;
+  meta.className = 'ameta' + (allFlown ? ' flown' : '');
+  meta.textContent = `${fmtHa(a.areaM2 || 0)}${a.flights ? ` · ${a.done.length}/${a.flights} flown` : ''}`;
+  row.append(name, meta);
+  row.addEventListener('click', () => openArea(a.id));
+  return row;
+}
+
 function renderAreaList() {
+  const v = state.areaView;
+  const cats = categoryList(state);
+  const loose = state.areas.filter((a) => !a.category).length;
+  if (v.cat !== '*' && v.cat !== '' && !cats.some((c) => c.name === v.cat)) v.cat = '*';
+  $('a-tools').hidden = state.areas.length < 2 && !cats.length;
+  fillSelect($('a-cat'), [['*', `All categories (${state.areas.length})`], ...cats.map((c) => [c.name, `${c.name} (${c.count})`]), ...(cats.length ? [['', `Uncategorised (${loose})`]] : [])], v.cat);
+  fillSelect($('a-sort'), Object.entries(SORTS), v.sort);
+  renderCategoryBits(cats);
   const list = $('a-list');
   if (list.contains(document.activeElement)) return; // don't disturb a name being typed
   list.innerHTML = '';
-  for (const a of state.areas) {
-    const row = document.createElement('div');
-    row.className = 'arow' + (a.id === state.activeArea ? ' active' : '');
-    const name = document.createElement('input');
-    name.type = 'text';
-    name.value = a.name;
-    name.maxLength = 80;
-    name.title = 'Rename';
-    name.addEventListener('click', (e) => e.stopPropagation());
-    name.addEventListener('change', () => renameArea(a.id, name.value));
-    name.addEventListener('keydown', (e) => { if (e.key === 'Enter') name.blur(); });
-    const meta = document.createElement('span');
-    const allFlown = a.flights > 0 && a.done.length >= a.flights;
-    meta.className = 'ameta' + (allFlown ? ' flown' : '');
-    meta.textContent = `${fmtHa(a.areaM2 || 0)}${a.flights ? ` · ${a.done.length}/${a.flights} flown` : ''}`;
-    row.append(name, meta);
-    row.addEventListener('click', () => openArea(a.id));
-    list.appendChild(row);
+  const shown = viewAreas(state.areas, { q: areaQuery, cat: v.cat, sort: v.sort });
+  const filtered = !!areaQuery.trim() || v.cat !== '*';
+  $('a-count').hidden = !state.areas.length || !filtered;
+  $('a-count').textContent = shown.length ? `Showing ${shown.length} of ${state.areas.length} areas.` : 'No areas match.';
+  if (v.cat !== '*' || !cats.length) {
+    for (const a of shown) list.appendChild(areaRow(a));
+    return;
+  }
+  // all categories: grouped, each group folds away (and opens by itself while searching)
+  for (const [key, label] of [...cats.map((c) => [c.name, c.name]), ['', 'Uncategorised']]) {
+    const items = shown.filter((a) => (a.category || '') === key);
+    if (!items.length) continue;
+    const closed = !areaQuery.trim() && v.closed.includes(key);
+    const head = document.createElement('button');
+    head.type = 'button';
+    head.className = 'agroup' + (closed ? ' closed' : '');
+    head.innerHTML = `<span class="gchev">▾</span><span>${esc(label)}</span><span class="n">${items.length}</span>`;
+    head.addEventListener('click', () => {
+      v.closed = v.closed.includes(key) ? v.closed.filter((k) => k !== key) : [...v.closed, key];
+      save();
+      renderAreaList();
+    });
+    list.appendChild(head);
+    if (!closed) for (const a of items) list.appendChild(areaRow(a));
   }
 }
+
+// the open area's category picker and the category manager
+function renderCategoryBits(cats) {
+  const a = curArea();
+  $('a-catrow').hidden = !a || !!drawing;
+  if (a) fillSelect($('a-setcat'), [['', 'None'], ...cats.map((c) => [c.name, c.name]), ['+new', 'New category…']], a.category || '');
+  const box = $('a-catlist');
+  if (box.contains(document.activeElement)) return;
+  box.innerHTML = '';
+  for (const c of cats) {
+    const row = document.createElement('div');
+    row.className = 'catrow';
+    const name = document.createElement('input');
+    name.type = 'text';
+    name.value = c.name;
+    name.maxLength = 40;
+    name.title = 'Rename';
+    name.addEventListener('keydown', (e) => { if (e.key === 'Enter') name.blur(); });
+    name.addEventListener('change', () => {
+      try {
+        const to = renameCategory(state, c.name, name.value);
+        if (to !== c.name) {
+          if (state.areaView.cat === c.name) state.areaView.cat = to;
+          const cl = state.areaView.closed;
+          if (cl.includes(c.name)) state.areaView.closed = [...new Set(cl.map((k) => (k === c.name ? to : k)))];
+          logEvent(state, 'category', `Renamed the category ${c.name} to ${to}`);
+        }
+      } catch (err) {
+        toast(err.message, true);
+      }
+      afterCategoryChange();
+    });
+    const n = document.createElement('span');
+    n.className = 'n';
+    n.textContent = `${c.count} area${c.count === 1 ? '' : 's'}`;
+    const del = document.createElement('button');
+    del.type = 'button';
+    del.textContent = 'Delete';
+    del.title = 'Delete the category (its areas stay, uncategorised)';
+    del.addEventListener('click', () => {
+      if (c.count && !confirm(`Delete the category ${c.name}? Its ${c.count} area${c.count === 1 ? '' : 's'} stay, without a category.`)) return;
+      deleteCategory(state, c.name);
+      if (state.areaView.cat === c.name) state.areaView.cat = '*';
+      logEvent(state, 'category', `Deleted the category ${c.name}${c.count ? ` (${c.count} area${c.count === 1 ? '' : 's'} now uncategorised)` : ''}`);
+      afterCategoryChange();
+    });
+    row.append(name, n, del);
+    box.appendChild(row);
+  }
+}
+
+function afterCategoryChange() {
+  save();
+  drawArea();
+  renderAreaCard();
+  renderData();
+}
+
+function setAreaCategory(a, cat) {
+  if ((a.category || '') === cat) return;
+  const was = a.category;
+  a.category = cat;
+  a.updated = new Date().toISOString();
+  logEvent(state, 'area-category', cat ? `Put ${a.name} in ${cat}` : `Took ${a.name} out of ${was}`, { area: a.id });
+  afterCategoryChange();
+}
+
+$('a-setcat').addEventListener('change', () => {
+  const a = curArea();
+  if (!a) return;
+  let v = $('a-setcat').value;
+  if (v === '+new') {
+    const n = prompt('Name of the new category:');
+    if (!n || !n.trim()) return renderAreaCard();
+    try {
+      v = addCategory(state, n);
+    } catch (err) {
+      toast(err.message, true);
+      return renderAreaCard();
+    }
+    logEvent(state, 'category', `Made the category ${v}`);
+  }
+  setAreaCategory(a, v);
+});
+$('a-addcat').addEventListener('click', () => {
+  const n = $('a-newcat').value;
+  try {
+    const before = state.categories.length;
+    const name = addCategory(state, n);
+    if (state.categories.length > before) logEvent(state, 'category', `Made the category ${name}`);
+    else toast(`There is already a category called ${name}.`);
+    $('a-newcat').value = '';
+    afterCategoryChange();
+  } catch (err) {
+    toast(err.message, true);
+  }
+});
+$('a-newcat').addEventListener('keydown', (e) => { if (e.key === 'Enter') $('a-addcat').click(); });
+$('a-search').addEventListener('input', () => {
+  areaQuery = $('a-search').value;
+  renderAreaList();
+  drawArea();
+});
+$('a-cat').addEventListener('change', () => {
+  state.areaView.cat = $('a-cat').value;
+  save();
+  renderAreaList();
+  drawArea();
+});
+$('a-sort').addEventListener('change', () => {
+  state.areaView.sort = $('a-sort').value;
+  save();
+  renderAreaList();
+});
 
 function startDrawing() {
   setPicking(false);
@@ -1494,11 +1664,14 @@ function finishDrawing() {
 }
 
 /** Save a new area (all areas are kept) and open it. */
-function addArea(ring, m2, name = null, how = 'Drew') {
+function addArea(ring, m2, name = null, how = 'Drew', category = null) {
   const t = new Date().toISOString();
-  const a = { id: newId(), name: name || nextAreaName(state), ring, flights: 0, done: [], areaM2: m2, created: t, updated: t };
+  // a new drawing goes into the category being shown, if one is
+  const shown = state.areaView.cat;
+  const cat = category ? addCategory(state, category) : shown !== '*' ? shown : '';
+  const a = { id: newId(), name: name || nextAreaName(state), category: cat, ring, flights: 0, done: [], areaM2: m2, created: t, updated: t };
   state.areas.push(a);
-  logEvent(state, 'area-add', `${how} ${a.name} (${fmtHa(m2)})`, { area: a.id });
+  logEvent(state, 'area-add', `${how} ${a.name} (${fmtHa(m2)})${cat ? ` in ${cat}` : ''}`, { area: a.id });
   openArea(a.id);
   renderData();
   return a;
@@ -1883,7 +2056,7 @@ $('d-shapes').addEventListener('change', async (e) => {
   for (const sh of shapes.slice(0, 50)) {
     try {
       const { ring, areaM2 } = checkRing(sh.ring);
-      addArea(ring, areaM2, sh.name, 'Imported');
+      addArea(ring, areaM2, sh.name, 'Imported', sh.category || null);
       added++;
     } catch (err) {
       bad.push(`${sh.name}: ${err.message}`);
