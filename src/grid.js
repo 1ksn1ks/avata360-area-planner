@@ -8,10 +8,16 @@
 // no seam; a tile is therefore `size` metres tall and at least `size` metres
 // wide (a little wider, at most one tile's worth spread around the row).
 // Rows do not line up column-for-column with their neighbours: like bricks.
+//
+// A turned grid (rotation not 0) cannot close around the globe, so it is laid
+// on a flat local map around the start point instead: exact squares, turned
+// to line up with the streets, out to TURNED_MAX metres from the start point.
+// Within that the flat map is off by well under 1%.
 
 export const EARTH_R = 6371008.8; // mean Earth radius, metres
 export const M_PER_DEG = (Math.PI * EARTH_R) / 180; // ~111 195 m per degree of latitude
 export const MAX_LAT = 84; // no tiles past this: columns collapse near the poles
+export const TURNED_MAX = 100000; // m: how far a turned grid reaches from its start point
 
 const toRad = (d) => (d * Math.PI) / 180;
 
@@ -21,8 +27,16 @@ export function wrapLon(lon) {
   return x;
 }
 
+/** Rotation in degrees, folded into (-45, 45]: a square grid repeats every 90°. */
+export function foldRotation(deg) {
+  const r = Number(deg) || 0;
+  let x = ((((r + 45) % 90) + 90) % 90) - 45;
+  if (x === -45) x = 45;
+  return Math.round(x * 10) / 10 || 0;
+}
+
 /**
- * @param {{lat:number, lon:number, size:number, anchor?:'center'|'corner'}} cfg
+ * @param {{lat:number, lon:number, size:number, anchor?:'center'|'corner', rotation?:number}} cfg
  *   lat/lon: the start point. size: tile edge in metres.
  *   anchor 'center' puts the start point in the middle of tile (0,0);
  *   'corner' makes it the south-west corner of tile (0,0).
@@ -33,6 +47,8 @@ export function makeGrid(cfg) {
   if (!(Math.abs(cfg.lat) < MAX_LAT)) throw new Error(`Start point must be within ±${MAX_LAT}° latitude`);
   const dLat = size / M_PER_DEG;
   const anchor = cfg.anchor === 'corner' ? 'corner' : 'center';
+  const rotation = foldRotation(cfg.rotation);
+  if (rotation) return makeTurnedGrid(cfg, size, anchor, rotation);
 
   const lat0 = anchor === 'center' ? cfg.lat - dLat / 2 : cfg.lat;
   const rowCols = (j) => {
@@ -75,6 +91,7 @@ export function makeGrid(cfg) {
       center: { lat: r.center, lon: wrapLon(west + r.dLon / 2) },
       widthM: r.dLon * M_PER_DEG * Math.cos(toRad(r.center)),
       heightM: size,
+      corners: [[west, r.south], [east, r.south], [east, r.north], [west, r.north]],
     };
   }
 
@@ -119,7 +136,139 @@ export function makeGrid(cfg) {
     return out;
   }
 
-  return { cfg: { lat: cfg.lat, lon: cfg.lon, size, anchor }, dLat, lat0, lon0, rowMin, rowMax, row, tile, tileAt, tileById, tilesInBox };
+  const inLimit = (p, halfM) => inSquare(cfg, p, halfM);
+  return { cfg: { lat: cfg.lat, lon: cfg.lon, size, anchor, rotation: 0 }, dLat, lat0, lon0, rowMin, rowMax, row, tile, tileAt, tileById, tilesInBox, inLimit };
+}
+
+// The turned grid: u runs along the tiles' rows, v up their columns; v points
+// `rotation` degrees clockwise from north. Tile (j, i) spans
+// u in [(i + off) size, (i + off + 1) size], v likewise with j.
+function makeTurnedGrid(cfg, size, anchor, rotation) {
+  const lat0 = cfg.lat;
+  const lon0 = cfg.lon;
+  const k = M_PER_DEG * Math.cos(toRad(lat0));
+  const c = Math.cos(toRad(rotation));
+  const s = Math.sin(toRad(rotation));
+  const off = anchor === 'center' ? -0.5 : 0;
+  const toUV = (lat, lon) => {
+    const x = wrapLon(lon - lon0) * k;
+    const y = (lat - lat0) * M_PER_DEG;
+    return [x * c - y * s, x * s + y * c];
+  };
+  // lon is left unwrapped so tile outlines stay continuous for drawing
+  const toLLraw = (u, v) => ({ lat: lat0 + (-u * s + v * c) / M_PER_DEG, lon: lon0 + (u * c + v * s) / k });
+  const toLL = (u, v) => {
+    const p = toLLraw(u, v);
+    return { lat: p.lat, lon: wrapLon(p.lon) };
+  };
+  const reach = Math.floor(TURNED_MAX / size);
+
+  function tile(j, i) {
+    if (!Number.isInteger(j) || !Number.isInteger(i) || Math.abs(j) > reach || Math.abs(i) > reach) return null;
+    const u0 = (i + off) * size;
+    const v0 = (j + off) * size;
+    const corners = [[u0, v0], [u0 + size, v0], [u0 + size, v0 + size], [u0, v0 + size]].map(([u, v]) => {
+      const p = toLLraw(u, v);
+      return [p.lon, p.lat];
+    });
+    const lats = corners.map((q) => q[1]);
+    const lons = corners.map((q) => q[0]);
+    const cu = u0 + size / 2;
+    const cv = v0 + size / 2;
+    return {
+      id: `${j}_${i}`,
+      j,
+      i,
+      label: `R${j} C${i}`,
+      south: Math.min(...lats),
+      north: Math.max(...lats),
+      west: Math.min(...lons),
+      east: Math.max(...lons),
+      center: toLL(cu, cv),
+      widthM: size,
+      heightM: size,
+      corners,
+      rotation,
+      plane: { lat0, lon0, k, c, s, cu, cv, half: size / 2 },
+    };
+  }
+
+  function tileAt(lat, lon) {
+    const [u, v] = toUV(lat, lon);
+    return tile(Math.floor(v / size - off), Math.floor(u / size - off));
+  }
+
+  function tileById(id) {
+    const m = /^(-?\d+)_(-?\d+)$/.exec(String(id));
+    return m ? tile(Number(m[1]), Number(m[2])) : null;
+  }
+
+  // The lat/lon box is a rectangle on the flat map, so its corners bound it.
+  function tilesInBox(box, limit = 4000) {
+    let east = box.east;
+    if (east < box.west) east += 360;
+    const uv = [[box.south, box.west], [box.south, east], [box.north, box.west], [box.north, east]].map(([la, lo]) => {
+      const x = (lo - lon0) * k;
+      const y = (la - lat0) * M_PER_DEG;
+      return [x * c - y * s, x * s + y * c];
+    });
+    const us = uv.map((q) => q[0]);
+    const vs = uv.map((q) => q[1]);
+    const i0 = Math.max(-reach, Math.floor(Math.min(...us) / size - off));
+    const i1 = Math.min(reach, Math.floor(Math.max(...us) / size - off));
+    const j0 = Math.max(-reach, Math.floor(Math.min(...vs) / size - off));
+    const j1 = Math.min(reach, Math.floor(Math.max(...vs) / size - off));
+    if (i1 < i0 || j1 < j0) return [];
+    if ((i1 - i0 + 1) * (j1 - j0 + 1) > limit) return null;
+    const out = [];
+    for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) out.push(tile(j, i));
+    return out;
+  }
+
+  /** Inside the turned square of half-side halfM around the start point? */
+  function inLimit(p, halfM) {
+    const [u, v] = toUV(p.lat, p.lon);
+    const h = halfM > 0 ? halfM : TURNED_MAX;
+    return Math.abs(u) <= h && Math.abs(v) <= h;
+  }
+
+  return { cfg: { lat: cfg.lat, lon: cfg.lon, size, anchor, rotation }, dLat: size / M_PER_DEG, turned: true, toUV, toLL, tile, tileAt, tileById, tilesInBox, inLimit };
+}
+
+/**
+ * Local metres for one tile: x, y with the tile's centre at 0 and its edges at
+ * box. For a turned tile x runs along its rows and y up its columns.
+ */
+export function tileFrame(tile) {
+  if (tile.plane) {
+    const { lat0, lon0, k, c, s, cu, cv, half } = tile.plane;
+    return {
+      toXY: (lon, lat) => {
+        const x = wrapLon(lon - lon0) * k;
+        const y = (lat - lat0) * M_PER_DEG;
+        return [x * c - y * s - cu, x * s + y * c - cv];
+      },
+      toLL: (u, v) => {
+        const uu = u + cu;
+        const vv = v + cv;
+        return { lat: lat0 + (-uu * s + vv * c) / M_PER_DEG, lon: wrapLon(lon0 + (uu * c + vv * s) / k) };
+      },
+      box: { x0: -half, x1: half, y0: -half, y1: half },
+    };
+  }
+  const lat0 = tile.center.lat;
+  const lon0 = tile.center.lon;
+  const k = M_PER_DEG * Math.cos(toRad(lat0));
+  return {
+    toXY: (lon, lat) => [wrapLon(lon - lon0) * k, (lat - lat0) * M_PER_DEG],
+    toLL: (x, y) => ({ lat: lat0 + y / M_PER_DEG, lon: wrapLon(lon0 + x / k) }),
+    box: {
+      x0: -((tile.east - tile.west) / 2) * k,
+      x1: ((tile.east - tile.west) / 2) * k,
+      y0: (tile.south - lat0) * M_PER_DEG,
+      y1: (tile.north - lat0) * M_PER_DEG,
+    },
+  };
 }
 
 /** Great-circle distance in metres. */
@@ -161,7 +310,7 @@ export function inSquare(c, p, halfM) {
 export function nextTile(grid, done, limitM = 0, from = null) {
   const start = { lat: grid.cfg.lat, lon: grid.cfg.lon };
   const origin = from || start;
-  const max = limitM > 0 ? limitM * Math.SQRT2 + distanceM(origin, start) : Math.PI * EARTH_R;
+  const max = limitM > 0 ? limitM * Math.SQRT2 + distanceM(origin, start) : grid.turned ? TURNED_MAX * Math.SQRT2 + distanceM(origin, start) : Math.PI * EARTH_R;
   for (let radius = grid.cfg.size; ; radius *= 2) {
     const r = Math.min(radius, max);
     const tiles = grid.tilesInBox(boxAround(origin, r + grid.cfg.size * 2), 200000) || [];
@@ -169,7 +318,7 @@ export function nextTile(grid, done, limitM = 0, from = null) {
     let bestD = Infinity;
     for (const t of tiles) {
       if (done.has(t.id)) continue;
-      if (!inSquare(start, t.center, limitM)) continue;
+      if (!grid.inLimit(t.center, limitM)) continue;
       const d = distanceM(origin, t.center);
       if (d > r) continue;
       if (d < bestD || (d === bestD && t.id < best.id)) {

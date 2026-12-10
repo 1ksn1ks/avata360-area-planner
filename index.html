@@ -36,6 +36,9 @@
       <label class="row">Tile size (m)
         <span class="inline"><input id="g-size" type="number" min="20" step="10" value="200" /><button id="g-fit" type="button" title="Try tile sizes around the start point and pick the biggest one a battery can fly">Fit to battery</button></span>
       </label>
+      <label class="row">Rotation
+        <span class="inline"><input id="g-rot" type="range" min="-45" max="45" step="0.5" value="0" /><output id="g-rot-v">0°</output><button id="g-align" type="button" title="Turn the grid to the main street direction around the start point">Match streets</button></span>
+      </label>
       <label class="row">Area limit (± m, 0 = whole globe)
         <input id="g-limit" type="number" min="0" step="100" value="0" />
       </label>

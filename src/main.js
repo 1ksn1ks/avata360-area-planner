@@ -1,7 +1,7 @@
 import { createGlobe } from './globe.js';
-import { makeGrid, nextTile, inSquare, distanceM, wrapLon, M_PER_DEG } from './grid.js';
+import { makeGrid, nextTile, distanceM, wrapLon, M_PER_DEG, foldRotation, boxAround } from './grid.js';
 import { planRoute, ROUTE_DEFAULTS } from './route.js';
-import { planStreetRoute, STREET_DEFAULTS } from './streets.js';
+import { planStreetRoute, STREET_DEFAULTS, streetRotation } from './streets.js';
 import { loadMapData } from './osmdata.js';
 import { loadGround } from './elevation.js';
 import { kmzFromTemplate, inspectTemplate, genericKmz, routeKml } from './wpml.js';
@@ -57,7 +57,8 @@ const save = () => {
   }
 };
 
-const gridKey = (g) => `${g.lat.toFixed(7)}|${g.lon.toFixed(7)}|${g.size}|${g.anchor}`;
+// rotation 0 keeps the old key, so progress saved before rotation existed still matches
+const gridKey = (g) => `${g.lat.toFixed(7)}|${g.lon.toFixed(7)}|${g.size}|${g.anchor}${foldRotation(g.rotation) ? `|${foldRotation(g.rotation)}` : ''}`;
 let grid = null;
 let userLoc = null;
 let currentRoute = null;
@@ -118,14 +119,22 @@ function tileFeature(t, status) {
     properties: { id: t.id, label: t.label, status },
     geometry: {
       type: 'Polygon',
-      coordinates: [[[t.west, t.south], [t.east, t.south], [t.east, t.north], [t.west, t.north], [t.west, t.south]]],
+      coordinates: [[...t.corners, t.corners[0]]],
     },
   };
 }
 
 function limitSquare() {
   const g = state.grid;
-  if (!g || !(g.limit > 0)) return { type: 'FeatureCollection', features: [] };
+  if (!g || !(g.limit > 0) || !grid) return { type: 'FeatureCollection', features: [] };
+  if (grid.turned) {
+    const L = g.limit;
+    const ring = [[-L, -L], [L, -L], [L, L], [-L, L], [-L, -L]].map(([u, v]) => {
+      const p = grid.toLL(u, v);
+      return [p.lon, p.lat];
+    });
+    return { type: 'FeatureCollection', features: [{ type: 'Feature', properties: {}, geometry: { type: 'LineString', coordinates: ring } }] };
+  }
   const dLat = g.limit / M_PER_DEG;
   const ring = [];
   const steps = 32;
@@ -168,7 +177,7 @@ function drawTiles() {
   $('zoom-hint').hidden = !!tiles;
   const feats = [];
   for (const t of tiles || []) {
-    if (g.limit > 0 && !inSquare(g, t.center, g.limit)) continue;
+    if (!grid.inLimit(t.center, g.limit)) continue;
     feats.push(tileFeature(t, t.id === state.selected ? 2 : done.has(t.id) ? 1 : 0));
   }
   // the selected and flown tiles stay visible when the full grid is too dense to draw
@@ -362,7 +371,7 @@ map.on('click', (e) => {
   if (!grid) return;
   const t = grid.tileAt(e.lngLat.lat, e.lngLat.lng);
   if (!t) return;
-  if (state.grid.limit > 0 && !inSquare(state.grid, t.center, state.grid.limit)) {
+  if (!grid.inLimit(t.center, state.grid.limit)) {
     toast('That tile is outside the area limit.');
     return;
   }
@@ -376,14 +385,43 @@ function setPicking(on) {
   document.body.classList.toggle('picking', on);
 }
 
+// The start point pin: drag it and the grid moves with it, live.
+let dragging = false;
 function placeStartMarker() {
-  if (startMarker) startMarker.remove();
-  startMarker = null;
-  if (!state.grid) return;
-  const el = document.createElement('div');
-  el.className = 'start-marker';
-  el.title = 'Start point';
-  startMarker = new maplibregl.Marker({ element: el }).setLngLat([state.grid.lon, state.grid.lat]).addTo(map);
+  if (!state.grid) {
+    if (startMarker) startMarker.remove();
+    startMarker = null;
+    return;
+  }
+  if (!startMarker) {
+    const el = document.createElement('div');
+    el.className = 'start-marker';
+    el.title = 'Start point: drag to move the grid';
+    startMarker = new maplibregl.Marker({ element: el, draggable: true }).setLngLat([state.grid.lon, state.grid.lat]).addTo(map);
+    let gridBefore = null;
+    let frame = 0;
+    const follow = () => {
+      frame = 0;
+      const p = startMarker.getLngLat();
+      $('g-lat').value = p.lat.toFixed(7);
+      $('g-lon').value = wrapLon(p.lng).toFixed(7);
+      regrid({ ...state.grid, lat: p.lat, lon: wrapLon(p.lng) }, { live: true });
+    };
+    startMarker.on('dragstart', () => {
+      dragging = true;
+      gridBefore = state.grid;
+    });
+    startMarker.on('drag', () => {
+      if (!frame) frame = requestAnimationFrame(follow);
+    });
+    startMarker.on('dragend', () => {
+      dragging = false;
+      if (frame) cancelAnimationFrame(frame);
+      follow();
+      announceGrid(gridBefore);
+    });
+  }
+  if (!dragging) startMarker.setLngLat([state.grid.lon, state.grid.lat]);
 }
 
 // Frame the tile and everything its route flies over (the edge overlap goes past the tile).
@@ -417,8 +455,10 @@ function applyGrid(cfg, { quiet = false } = {}) {
     toast(err.message, true);
     return false;
   }
-  state.grid = { lat: cfg.lat, lon: cfg.lon, size: grid.cfg.size, anchor: grid.cfg.anchor, limit: Math.max(0, Number(cfg.limit) || 0) };
-  if (state.selected && !grid.tileById(state.selected)) state.selected = null;
+  const before = state.grid ? gridKey(state.grid) : null;
+  state.grid = { lat: cfg.lat, lon: cfg.lon, size: grid.cfg.size, anchor: grid.cfg.anchor, rotation: grid.cfg.rotation, limit: Math.max(0, Number(cfg.limit) || 0) };
+  // a tile id means a different place in a different grid
+  if (state.selected && (!grid.tileById(state.selected) || (before && before !== gridKey(state.grid)))) state.selected = null;
   save();
   placeStartMarker();
   gridNote();
@@ -436,8 +476,13 @@ function gridNote() {
     $('t-progress').textContent = '';
     return;
   }
-  const area = g.limit > 0 ? `a ${fmtM(2 * g.limit)} square` : 'the whole globe';
-  $('g-note').textContent = `${g.size} m tiles over ${area}. Tiles are ${g.size} m north–south and a little wider east–west, so each row closes around the globe.`;
+  if (grid && grid.turned) {
+    const area = g.limit > 0 ? `a ${fmtM(2 * g.limit)} square` : `up to ${fmtM(100000)} from the start point`;
+    $('g-note').textContent = `${g.size} m square tiles turned ${g.rotation}°, over ${area}. Drag the pink pin to move the grid.`;
+  } else {
+    const area = g.limit > 0 ? `a ${fmtM(2 * g.limit)} square` : 'the whole globe';
+    $('g-note').textContent = `${g.size} m tiles over ${area}. Tiles are ${g.size} m north–south and a little wider east–west, so each row closes around the globe. Drag the pink pin to move the grid.`;
+  }
   $('t-progress').textContent = n ? `${n} tile${n === 1 ? '' : 's'} flown in this grid.` : 'No tiles flown yet in this grid.';
 }
 
@@ -472,7 +517,7 @@ $('g-fit').addEventListener('click', async () => {
   try {
     for (const size of FIT_SIZES) {
       $('g-note').textContent = `Testing ${size} m tiles around the start point…`;
-      const g = makeGrid({ lat, lon, size, anchor: $('g-anchor').value });
+      const g = makeGrid({ lat, lon, size, anchor: $('g-anchor').value, rotation: num('g-rot') });
       const t0 = g.tileAt(lat, lon);
       const sample = [t0, g.tile(t0.j, t0.i + 1), g.tile(t0.j + 1, t0.i), g.tile(t0.j + 1, t0.i + 1)].filter(Boolean);
       let sum = 0;
@@ -505,18 +550,90 @@ $('g-fit').addEventListener('click', async () => {
   $('g-note').textContent = `${fit[0]} m tiles fit your ${state.route.battery} min battery here: about ${Math.round(fit[1] / 60)} min per flight (${list}). Press Make grid to use it. Tiles you marked flown stay with the old tile size.`;
 });
 
+// Move, turn or resize the grid. live: while dragging the pin or the
+// rotation slider (no route planning, no messages).
+let liveTimer = 0;
+function regrid(cfg, { live = false } = {}) {
+  if (!live) return applyGrid(cfg, { quiet: true });
+  try {
+    grid = makeGrid(cfg);
+  } catch {
+    return false;
+  }
+  const before = state.grid ? gridKey(state.grid) : null;
+  state.grid = { ...state.grid, lat: cfg.lat, lon: cfg.lon, rotation: grid.cfg.rotation };
+  if (before !== gridKey(state.grid)) state.selected = null;
+  drawTiles();
+  clearTimeout(liveTimer);
+  liveTimer = setTimeout(() => {
+    save();
+    gridNote();
+    refreshRoute();
+  }, 250);
+  return true;
+}
+
+function announceGrid(prev) {
+  const changed = prev && gridKey(prev) !== gridKey(state.grid);
+  const flownBefore = prev ? (state.done[gridKey(prev)] || []).length : 0;
+  if (changed && flownBefore) toast(`New grid. The old one (${flownBefore} flown) is kept and comes back if you set it again.`);
+}
+
 $('g-apply').addEventListener('click', () => {
-  const cfg = { lat: num('g-lat'), lon: num('g-lon'), size: num('g-size'), anchor: $('g-anchor').value, limit: num('g-limit') };
+  const cfg = { lat: num('g-lat'), lon: num('g-lon'), size: num('g-size'), anchor: $('g-anchor').value, limit: num('g-limit'), rotation: num('g-rot') };
   if ($('g-lat').value === '' || $('g-lon').value === '' || !Number.isFinite(cfg.lat) || !Number.isFinite(cfg.lon)) {
     return toast('Set a start point first (Pick on map, My location, or type it).', true);
   }
   const prev = state.grid;
-  const changed = prev && gridKey(prev) !== gridKey({ ...cfg, lat: cfg.lat, lon: cfg.lon, size: cfg.size, anchor: cfg.anchor === 'corner' ? 'corner' : 'center' });
-  if (applyGrid(cfg, { quiet: true })) {
-    const flownBefore = prev ? (state.done[gridKey(prev)] || []).length : 0;
-    toast(changed && flownBefore ? `New grid. The old one (${flownBefore} flown) is kept and comes back if you set it again.` : 'Grid ready. Press Next tile.');
+  if (regrid(cfg)) {
+    const changed = prev && gridKey(prev) !== gridKey(state.grid);
+    if (!(changed && (state.done[gridKey(prev)] || []).length)) toast('Grid ready. Press Next tile.');
+    announceGrid(prev);
     const t = grid.tile(0, 0);
     if (t) fitTile(t);
+  }
+});
+
+// Rotation: the slider turns the grid live once there is one.
+function showRotation(v) {
+  $('g-rot').value = v;
+  $('g-rot-v').textContent = `${v}°`;
+}
+let rotBefore = null;
+$('g-rot').addEventListener('input', () => {
+  const v = foldRotation(num('g-rot'));
+  $('g-rot-v').textContent = `${v}°`;
+  if (!state.grid) return;
+  if (!rotBefore) rotBefore = state.grid;
+  regrid({ ...state.grid, rotation: v }, { live: true });
+});
+$('g-rot').addEventListener('change', () => {
+  if (rotBefore) announceGrid(rotBefore);
+  rotBefore = null;
+});
+
+// Match streets: turn the grid to the main street direction around the start point.
+$('g-align').addEventListener('click', async () => {
+  const lat = num('g-lat');
+  const lon = num('g-lon');
+  if ($('g-lat').value === '' || !Number.isFinite(lat) || !Number.isFinite(lon)) return toast('Set the start point first.', true);
+  const btn = $('g-align');
+  btn.disabled = true;
+  try {
+    const data = await loadMapData(boxAround({ lat, lon }, 500), 0);
+    const rot = streetRotation(data.roads, { lat, lon }, 500, streetOpts());
+    if (rot === null) return toast('No streets near the start point.', true);
+    showRotation(rot);
+    if (state.grid) {
+      const prev = state.grid;
+      regrid({ ...state.grid, lat, lon, rotation: rot });
+      announceGrid(prev);
+    }
+    toast(rot ? `Turned ${rot}° to match the streets.` : 'The streets already run north–south and east–west.');
+  } catch (err) {
+    toast(`Could not load the streets: ${err.message}`, true);
+  } finally {
+    btn.disabled = false;
   }
 });
 
@@ -927,8 +1044,10 @@ if (state.grid) {
   $('g-size').value = state.grid.size;
   $('g-anchor').value = state.grid.anchor;
   $('g-limit').value = state.grid.limit;
+  showRotation(foldRotation(state.grid.rotation));
   applyGrid(state.grid, { quiet: true });
 } else {
+  showRotation(0);
   gridNote();
 }
 renderTemplate();

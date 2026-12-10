@@ -227,3 +227,46 @@ test('template inspection reads how the drone turns at waypoints', () => {
   const route = planRoute(makeGrid({ ...ZG, size: 150 }).tile(2, 3), {});
   assert.match(inspectTemplate(genericKmz(route, 8, { enumValue: '' })).turnMode, /Stop/);
 });
+
+test('turned grid: exact squares, seamless, ids round-trip, limit turns with it', async () => {
+  const { tileFrame, foldRotation } = await import('../src/grid.js');
+  assert.equal(foldRotation(30), 30);
+  assert.equal(foldRotation(100), 10);
+  assert.equal(foldRotation(-50), 40);
+  assert.equal(foldRotation(90), 0);
+  const g = makeGrid({ ...ZG, size: 200, rotation: 30 });
+  assert.equal(g.cfg.rotation, 30);
+  const t = g.tileAt(ZG.lat, ZG.lon);
+  assert.equal(t.id, '0_0');
+  assert.equal(g.tileById('0_-3').i, -3);
+  // corners 200 m apart, right angles
+  const c = t.corners.map(([lon, lat]) => ({ lat, lon }));
+  for (let k = 0; k < 4; k++) assert.ok(Math.abs(distanceM(c[k], c[(k + 1) % 4]) - 200) < 0.5);
+  assert.ok(Math.abs(distanceM(c[0], c[2]) - 200 * Math.SQRT2) < 0.5);
+  // the bottom edge runs 30° clockwise from east (bearing 120°)
+  const dx = (c[1].lon - c[0].lon) * M_PER_DEG * Math.cos((ZG.lat * Math.PI) / 180);
+  const dy = (c[1].lat - c[0].lat) * M_PER_DEG;
+  assert.ok(Math.abs((Math.atan2(dx, dy) * 180) / Math.PI - 120) < 0.1);
+  // neighbours share corners: seamless
+  const e = g.tile(0, 1);
+  assert.ok(Math.abs(e.corners[0][0] - t.corners[1][0]) < 1e-9 && Math.abs(e.corners[3][1] - t.corners[2][1]) < 1e-9);
+  // every point of the tile frame's box maps back into the same tile
+  const f = tileFrame(e);
+  for (const [x, y] of [[-99, -99], [99, 99], [0, 0], [-99, 99]]) assert.equal(g.tileAt(f.toLL(x, y).lat, f.toLL(x, y).lon).id, e.id);
+  // next tile walks outward and respects the (turned) limit
+  const done = new Set();
+  for (let n = 0; n < 9; n++) done.add(nextTile(g, done, 300).id);
+  assert.equal(nextTile(g, done, 300), null);
+  assert.ok(g.tilesInBox({ south: ZG.lat - 0.01, north: ZG.lat + 0.01, west: ZG.lon - 0.01, east: ZG.lon + 0.01 }).length > 20);
+});
+
+test('lawnmower lines turn with a turned tile', () => {
+  const g = makeGrid({ ...ZG, size: 200, rotation: 20 });
+  const r = planRoute(g.tile(0, 0), { margin: 0, spacing: 50, direction: 'ew' });
+  const [a, b] = r.waypoints;
+  const dx = (b.lon - a.lon) * M_PER_DEG * Math.cos((ZG.lat * Math.PI) / 180);
+  const dy = (b.lat - a.lat) * M_PER_DEG;
+  const bearing = ((Math.atan2(dx, dy) * 180) / Math.PI + 360) % 180;
+  assert.ok(Math.abs(bearing - 110) < 0.2, `bearing ${bearing}`);
+  assert.ok(Math.abs(distanceM(a, b) - 200) < 0.5);
+});

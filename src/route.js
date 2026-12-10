@@ -1,8 +1,6 @@
 // Back-and-forth ("lawnmower") route over one tile, optionally followed by a
 // second pass at right angles (crosshatch), which helps 3D reconstruction.
-import { M_PER_DEG, distanceM, wrapLon } from './grid.js';
-
-const toRad = (d) => (d * Math.PI) / 180;
+import { distanceM, wrapLon, tileFrame } from './grid.js';
 
 export const ROUTE_DEFAULTS = {
   altitude: 60, // m above the take-off point
@@ -14,35 +12,25 @@ export const ROUTE_DEFAULTS = {
   turnSeconds: 4, // stop-and-turn cost per waypoint, for the time estimate
 };
 
+// Lines across the tile in its own frame ('ew' = along its rows), with the
+// margin past every edge. On a turned grid the lines turn with the tiles.
 function linesFor(tile, p, dir) {
-  const mLat = p.margin / M_PER_DEG;
+  const f = tileFrame(tile);
+  const x0 = f.box.x0 - p.margin;
+  const x1 = f.box.x1 + p.margin;
+  const y0 = f.box.y0 - p.margin;
+  const y1 = f.box.y1 + p.margin;
   const out = [];
-  if (dir === 'ew') {
-    const s = tile.south - mLat;
-    const n = tile.north + mLat;
-    const H = (n - s) * M_PER_DEG;
-    const count = Math.max(2, Math.ceil(H / p.spacing) + 1);
-    for (let k = 0; k < count; k++) {
-      const lat = s + ((n - s) * k) / (count - 1);
-      const mLon = p.margin / (M_PER_DEG * Math.cos(toRad(lat)));
-      out.push([
-        { lat, lon: tile.west - mLon },
-        { lat, lon: tile.east + mLon },
-      ]);
-    }
-  } else {
-    const cos = Math.cos(toRad(tile.center.lat));
-    const mLon = p.margin / (M_PER_DEG * cos);
-    const w = tile.west - mLon;
-    const e = tile.east + mLon;
-    const W = (e - w) * M_PER_DEG * cos;
-    const count = Math.max(2, Math.ceil(W / p.spacing) + 1);
-    for (let k = 0; k < count; k++) {
-      const lon = w + ((e - w) * k) / (count - 1);
-      out.push([
-        { lat: tile.south - mLat, lon },
-        { lat: tile.north + mLat, lon },
-      ]);
+  const across = dir === 'ew' ? y1 - y0 : x1 - x0;
+  const count = Math.max(2, Math.ceil(across / p.spacing) + 1);
+  for (let k = 0; k < count; k++) {
+    const t = k / (count - 1);
+    if (dir === 'ew') {
+      const y = y0 + (y1 - y0) * t;
+      out.push([f.toLL(x0, y), f.toLL(x1, y)]);
+    } else {
+      const x = x0 + (x1 - x0) * t;
+      out.push([f.toLL(x, y0), f.toLL(x, y1)]);
     }
   }
   return out;

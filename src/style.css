@@ -116,3 +116,8 @@ button:disabled { opacity: 0.45; cursor: default; }
 .inline { display: flex; gap: 8px; }
 .inline input { flex: 1; min-width: 0; }
 .inline button { white-space: nowrap; }
+
+.start-marker { cursor: grab; }
+.start-marker:active { cursor: grabbing; }
+#g-rot { padding: 0; accent-color: var(--accent); }
+#g-rot-v { min-width: 44px; text-align: right; align-self: center; font-variant-numeric: tabular-nums; }

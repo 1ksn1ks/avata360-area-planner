@@ -19,7 +19,14 @@ npm run build    # static site in dist/
 
 ## The grid
 
-- **Start point**: tile `R0 C0` is centred on it, or has it as its south-west corner.
+- **Start point**: tile `R0 C0` is centred on it, or has it as its south-west corner. Drag
+  the pink pin on the map to move the grid; it follows live.
+- **Rotation**: turn the grid (−45° to 45°) so the tiles line up with the streets. **Match
+  streets** does it for you: the main street direction within 500 m of the start point, every
+  street voting with its length. A turned grid can't close around the globe, so it is laid on
+  a flat map around the start point instead: exact squares, out to 100 km. Within that the
+  flat map is off by well under 1%. The routes turn with the tiles, both the street route and
+  the lawnmower lines. Rotation 0 is the globe-wide grid below.
 - **Tile size**: tiles are exactly that many metres north–south. Each row of tiles is cut into
   a whole number of columns, so it closes around the globe with no seam. That makes a tile a
   little wider east–west than the size: at most one extra tile's width spread over the whole
@@ -31,7 +38,7 @@ npm run build    # static site in dist/
   centre is inside it are offered. 0 means the whole globe.
 - **Next tile**: the nearest tile to the start point that is not marked flown. Repeating it
   grows outward ring by ring.
-- Flown tiles are kept per grid (start point + size + anchor). Changing the grid starts a new
+- Flown tiles are kept per grid (start point + size + anchor + rotation). Changing the grid starts a new
   list, and the old list comes back if you set the same grid again. **Save progress** writes
   everything to a JSON file.
 

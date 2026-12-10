@@ -177,3 +177,38 @@ test('an empty tile gives an empty route, not an error', () => {
   const r = planStreetRoute(tile, { roads: [], buildings: [] }, {});
   assert.equal(r.waypoints.length, 0);
 });
+
+test('match streets: the main street direction becomes the grid rotation', async () => {
+  const { streetRotation } = await import('../src/streets.js');
+  const turn = (deg) => {
+    const a = (deg * Math.PI) / 180;
+    return ([x, y]) => [x * Math.cos(a) + y * Math.sin(a), -x * Math.sin(a) + y * Math.cos(a)];
+  };
+  // a street grid turned 25° clockwise (plus one odd diagonal street)
+  const R = turn(25);
+  const roads = [];
+  for (const s of [-100, 0, 100]) {
+    roads.push(road('minor', R([-150, s]), R([150, s])));
+    roads.push(road('minor', R([s, -150]), R([s, 150])));
+  }
+  roads.push(road('minor', [-60, -60], [60, 60]));
+  const rot = streetRotation(roads, tile.center, 400);
+  assert.ok(Math.abs(rot - 25) <= 2, `rotation ${rot}`);
+  assert.equal(streetRotation([], tile.center), null);
+});
+
+test('a turned tile: streets clipped to the turned square, every street flown', () => {
+  const g = makeGrid({ ...ZG, size: 200, rotation: 25 });
+  const t = g.tile(0, 0);
+  const f = localFrame(t);
+  const toLL = (q) => { const p = f.toLL(q[0], q[1]); return [p.lon, p.lat]; };
+  // a # aligned with the turned tile, running past its edges
+  const roads = [[[-150, -40], [150, -40]], [[-150, 40], [150, 40]], [[-40, -150], [-40, 150]], [[40, -150], [40, 150]]]
+    .map((l) => ({ props: { class: 'minor' }, coords: l.map(toLL) }));
+  const r = planStreetRoute(t, { roads, buildings: [] }, { gardens: false });
+  assert.ok(Math.abs(r.streetM - 800) < 3, `street ${r.streetM}`);
+  for (const w of r.waypoints) {
+    const [x, y] = f.toXY(w.lon, w.lat);
+    assert.ok(Math.abs(x) <= 100.5 && Math.abs(y) <= 100.5, `outside: ${x}, ${y}`);
+  }
+});

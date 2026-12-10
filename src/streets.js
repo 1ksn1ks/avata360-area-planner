@@ -6,7 +6,7 @@
 // Pure: roads, buildings and ground elevation come in as plain data, so this
 // runs in Node tests. All geometry is done in local metres around the tile
 // centre (x east, y north), which is accurate for tiles up to a few km.
-import { M_PER_DEG, wrapLon } from './grid.js';
+import { M_PER_DEG, wrapLon, tileFrame } from './grid.js';
 import { gardenLines } from './gardens.js';
 import { coverage, COVER_DEFAULTS } from './coverage.js';
 
@@ -49,21 +49,8 @@ const SNAP = 1.0; // m: road ends closer than this are the same junction
 const SIMPLIFY = 1.5; // m: straightening tolerance for waypoints
 const SAMPLE = 2.5; // m between height checks along the route
 
-export function localFrame(tile) {
-  const lat0 = tile.center.lat;
-  const lon0 = tile.center.lon;
-  const k = M_PER_DEG * Math.cos(toRad(lat0));
-  return {
-    toXY: (lon, lat) => [wrapLon(lon - lon0) * k, (lat - lat0) * M_PER_DEG],
-    toLL: (x, y) => ({ lat: lat0 + y / M_PER_DEG, lon: wrapLon(lon0 + x / k) }),
-    box: {
-      x0: -((tile.east - tile.west) / 2) * k,
-      x1: ((tile.east - tile.west) / 2) * k,
-      y0: (tile.south - lat0) * M_PER_DEG,
-      y1: (tile.north - lat0) * M_PER_DEG,
-    },
-  };
-}
+// local metres for the tile (turned with it when the grid is turned)
+export const localFrame = tileFrame;
 
 // Liang–Barsky: the part of segment a-b inside the box, or null.
 export function clipSegment(a, b, box) {
@@ -933,4 +920,34 @@ function planOnce(tile, data, p, ground, skip) {
       groundRange: terrain ? gMax - gMin : 0,
     },
   };
+}
+
+/**
+ * The main direction of the streets within radiusM of a point, as a grid
+ * rotation in degrees (-45, 45]: turning the grid by it lines the tiles up
+ * with most streets. Every street piece votes with its length; directions 90°
+ * apart count as the same (a street grid has two). null when no streets.
+ */
+export function streetRotation(roads, center, radiusM = 400, opts = {}) {
+  const p = { ...STREET_DEFAULTS, ...opts };
+  const k = M_PER_DEG * Math.cos(toRad(center.lat));
+  const xy = ([lon, lat]) => [wrapLon(lon - center.lon) * k, (lat - center.lat) * M_PER_DEG];
+  let sc = 0;
+  let ss = 0;
+  for (const r of roads) {
+    if (!roadIncluded(r.props || {}, p)) continue;
+    for (let i = 1; i < r.coords.length; i++) {
+      const a = xy(r.coords[i - 1]);
+      const b = xy(r.coords[i]);
+      if (Math.hypot((a[0] + b[0]) / 2, (a[1] + b[1]) / 2) > radiusM) continue;
+      const L = Math.hypot(b[0] - a[0], b[1] - a[1]);
+      if (L < 1) continue;
+      const bearing = Math.atan2(b[0] - a[0], b[1] - a[1]); // clockwise from north
+      sc += L * Math.cos(4 * bearing);
+      ss += L * Math.sin(4 * bearing);
+    }
+  }
+  if (!sc && !ss) return null;
+  const deg = (Math.atan2(ss, sc) / 4) * (180 / Math.PI);
+  return Math.round(deg * 2) / 2 || 0;
 }
