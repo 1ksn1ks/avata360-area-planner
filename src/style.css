@@ -151,3 +151,8 @@ button:disabled { opacity: 0.45; cursor: default; }
 .chip { padding: 5px 10px; border-radius: 99px; font-size: 12px; }
 .chip.selected { border-color: #b47cff; background: rgba(180, 124, 255, 0.22); }
 .chip.flown { color: #3ecf8e; }
+
+.maplibregl-ctrl button.grid-toggle { display: flex; align-items: center; justify-content: center; color: #1d2a3a; padding: 0; }
+.maplibregl-ctrl button.grid-toggle.off { color: #b0b8c4; }
+.maplibregl-ctrl button.grid-toggle.off svg { opacity: 0.55; }
+#g-apply + label.check { margin-top: 10px; }

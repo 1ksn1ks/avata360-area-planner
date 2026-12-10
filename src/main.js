@@ -33,6 +33,7 @@ const defaults = () => ({
     maxWaypoints: 200,
   },
   done: {}, // gridKey -> [tile ids]
+  showGrid: true, // the grid tiles on the map (hide them to work with a drawn area)
   area: null, // a drawn area: { ring: [[lon, lat], ...], flights, done: [flight numbers] }
   selected: null, // a grid tile id, or 'area:N' for flight N of the drawn area
   view: null,
@@ -93,7 +94,7 @@ function renderSummaries() {
   };
   const g = state.grid;
   const rot = g ? foldRotation(g.rotation) : 0;
-  sum('sec-grid', g ? `${g.size} m tiles${rot ? ` · ${rot}°` : ''}${g.limit > 0 ? ` · ±${fmtM(g.limit)}` : ''}` : 'not set');
+  sum('sec-grid', g ? `${g.size} m tiles${rot ? ` · ${rot}°` : ''}${g.limit > 0 ? ` · ±${fmtM(g.limit)}` : ''}${state.showGrid === false ? ' · hidden' : ''}` : 'not set');
   const r = state.route;
   sum('sec-route', r.pattern === 'grid'
     ? `Grid ${r.altitude} m · ${r.spacing} m apart · ${r.speed} m/s · ${r.battery} min`
@@ -448,6 +449,7 @@ map.on('load', () => {
   drawDraft();
   drawRoute();
   drawHouses();
+  applyGridVisibility();
 });
 
 map.on('moveend', () => {
@@ -472,7 +474,7 @@ map.on('click', (e) => {
     const n = areaPlan.pieces.findIndex((p) => pointInRing(q, p.area.ring));
     if (n >= 0) return selectTile(`area:${n + 1}`, false);
   }
-  if (!grid) return;
+  if (!grid || state.showGrid === false) return;
   const t = grid.tileAt(e.lngLat.lat, e.lngLat.lng);
   if (!t) return;
   if (!grid.inLimit(t.center, state.grid.limit)) {
@@ -487,6 +489,47 @@ function setPicking(on) {
   $('g-pick').classList.toggle('active', on);
   $('g-pick').textContent = on ? 'Tap the map…' : 'Pick on map';
   document.body.classList.toggle('picking', on);
+}
+
+// ---------- show / hide the grid ----------
+// A map button (under the location button) and a checkbox in the Grid card.
+const GRID_LAYERS = ['tiles-fill', 'tiles-line', 'tiles-label', 'limit-line'];
+class GridToggle {
+  onAdd() {
+    this.el = document.createElement('div');
+    this.el.className = 'maplibregl-ctrl maplibregl-ctrl-group';
+    this.btn = document.createElement('button');
+    this.btn.type = 'button';
+    this.btn.className = 'grid-toggle';
+    this.btn.innerHTML = '<svg viewBox="0 0 20 20" width="18" height="18" aria-hidden="true"><path d="M3 3h14v14H3zM3 7.7h14M3 12.3h14M7.7 3v14M12.3 3v14" fill="none" stroke="currentColor" stroke-width="1.6"/></svg>';
+    this.btn.addEventListener('click', () => setShowGrid(!state.showGrid));
+    this.el.appendChild(this.btn);
+    return this.el;
+  }
+  onRemove() {
+    this.el.remove();
+  }
+}
+const gridToggle = new GridToggle();
+map.addControl(gridToggle, 'top-right');
+
+function setShowGrid(on) {
+  state.showGrid = on;
+  save();
+  applyGridVisibility();
+  toast(on ? 'Grid shown.' : 'Grid hidden. The grid button (top right) brings it back.');
+}
+
+function applyGridVisibility() {
+  const on = state.showGrid !== false;
+  for (const id of GRID_LAYERS) if (map.getLayer(id)) map.setLayoutProperty(id, 'visibility', on ? 'visible' : 'none');
+  if (startMarker) startMarker.getElement().style.display = on ? '' : 'none';
+  $('g-show').checked = on;
+  if (gridToggle.btn) {
+    gridToggle.btn.classList.toggle('off', !on);
+    gridToggle.btn.title = on ? 'Hide the grid' : 'Show the grid';
+    gridToggle.btn.setAttribute('aria-pressed', String(on));
+  }
 }
 
 // The start point pin: drag it and the grid moves with it, live.
@@ -526,6 +569,7 @@ function placeStartMarker() {
     });
   }
   if (!dragging) startMarker.setLngLat([state.grid.lon, state.grid.lat]);
+  startMarker.getElement().style.display = state.showGrid !== false ? '' : 'none';
 }
 
 // Frame the tile and everything its route flies over (the edge overlap goes past the tile).
@@ -983,6 +1027,10 @@ function renderTileInfo(t, loading = null) {
 
 $('t-next').addEventListener('click', () => {
   if (!grid) return toast('Make a grid first.', true);
+  if (state.showGrid === false) {
+    state.showGrid = true;
+    applyGridVisibility();
+  }
   const t = nextTile(grid, doneSet(), state.grid.limit);
   if (!t) return toast('Every tile in the area limit is flown.');
   selectTile(t.id);
@@ -1429,6 +1477,8 @@ $('tpl-file').addEventListener('change', async (e) => {
     save();
     renderTemplate();
 renderAreaCard();
+$('g-show').addEventListener('change', () => setShowGrid($('g-show').checked));
+applyGridVisibility();
     refreshRoute();
     toast('Template loaded.');
   } catch (err) {

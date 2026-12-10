@@ -34,6 +34,9 @@ npm run build    # static site in dist/
 - **Whole globe**: nothing is precomputed. Any tile comes from its row/column or from a
   lat/lon in constant time, and only the tiles on screen are drawn. Zoomed far out it shows
   "Zoom in to see the tiles".
+- **Show / hide**: the grid button on the map (under the location button) or "Show the grid on
+  the map" hides the tiles, the area limit and the start pin, and taps no longer pick tiles.
+  Handy with a drawn area. Next tile shows the grid again.
 - **Area limit**: a square of ± that many metres around the start point. Only tiles whose
   centre is inside it are offered. 0 means the whole globe.
 - **Next tile**: the nearest tile to the start point that is not marked flown. Repeating it
