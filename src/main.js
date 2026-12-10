@@ -1464,6 +1464,10 @@ function areaRow(a) {
   return row;
 }
 
+// a name being typed in this box: don't redraw it under the user's fingers
+// (a focused button, e.g. a group title just tapped, must not block the redraw)
+const typingIn = (box) => box.contains(document.activeElement) && document.activeElement.tagName === 'INPUT';
+
 function renderAreaList() {
   const v = state.areaView;
   const cats = categoryList(state);
@@ -1474,7 +1478,7 @@ function renderAreaList() {
   fillSelect($('a-sort'), Object.entries(SORTS), v.sort);
   renderCategoryBits(cats);
   const list = $('a-list');
-  if (list.contains(document.activeElement)) return; // don't disturb a name being typed
+  if (typingIn(list)) return;
   list.innerHTML = '';
   const shown = viewAreas(state.areas, { q: areaQuery, cat: v.cat, sort: v.sort });
   const filtered = !!areaQuery.trim() || v.cat !== '*';
@@ -1484,15 +1488,34 @@ function renderAreaList() {
     for (const a of shown) list.appendChild(areaRow(a));
     return;
   }
-  // all categories: grouped, each group folds away (and opens by itself while searching)
-  for (const [key, label] of [...cats.map((c) => [c.name, c.name]), ['', 'Uncategorised']]) {
-    const items = shown.filter((a) => (a.category || '') === key);
-    if (!items.length) continue;
-    const closed = !areaQuery.trim() && v.closed.includes(key);
+  // all categories: grouped; tap a group's title to fold or unfold it (searching unfolds all)
+  const groups = [...cats.map((c) => [c.name, c.name]), ['', 'Uncategorised']]
+    .map(([key, label]) => ({ key, label, items: shown.filter((a) => (a.category || '') === key) }))
+    .filter((g) => g.items.length);
+  const searching = !!areaQuery.trim();
+  if (groups.length > 1 && !searching) {
+    const allClosed = groups.every((g) => v.closed.includes(g.key));
+    const all = document.createElement('button');
+    all.type = 'button';
+    all.className = 'linkbtn foldall';
+    all.textContent = allClosed ? 'Unfold all' : 'Fold all';
+    all.addEventListener('click', () => {
+      const keys = groups.map((g) => g.key);
+      v.closed = allClosed ? v.closed.filter((k) => !keys.includes(k)) : [...new Set([...v.closed, ...keys])];
+      save();
+      renderAreaList();
+    });
+    list.appendChild(all);
+  }
+  for (const { key, label, items } of groups) {
+    const closed = !searching && v.closed.includes(key);
+    const flown = items.filter((a) => a.flights > 0 && a.done.length >= a.flights).length;
     const head = document.createElement('button');
     head.type = 'button';
     head.className = 'agroup' + (closed ? ' closed' : '');
-    head.innerHTML = `<span class="gchev">▾</span><span>${esc(label)}</span><span class="n">${items.length}</span>`;
+    head.title = closed ? 'Show these areas' : 'Hide these areas';
+    head.setAttribute('aria-expanded', String(!closed));
+    head.innerHTML = `<span class="gchev">${closed ? '▸' : '▾'}</span><span class="gname">${esc(label)}</span><span class="n">${items.length} area${items.length === 1 ? '' : 's'}${flown ? ` · ${flown} flown` : ''}</span>`;
     head.addEventListener('click', () => {
       v.closed = v.closed.includes(key) ? v.closed.filter((k) => k !== key) : [...v.closed, key];
       save();
@@ -1509,7 +1532,7 @@ function renderCategoryBits(cats) {
   $('a-catrow').hidden = !a || !!drawing;
   if (a) fillSelect($('a-setcat'), [['', 'None'], ...cats.map((c) => [c.name, c.name]), ['+new', 'New category…']], a.category || '');
   const box = $('a-catlist');
-  if (box.contains(document.activeElement)) return;
+  if (typingIn(box)) return;
   box.innerHTML = '';
   for (const c of cats) {
     const row = document.createElement('div');

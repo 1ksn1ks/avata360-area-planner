@@ -189,11 +189,14 @@ h3.sub { margin: 12px 0 4px; font-size: 11px; letter-spacing: 0.12em; color: var
 .atools input[type="search"] { width: 100%; margin-bottom: 6px; }
 .atools .grid2 { margin-bottom: 0; }
 .alist { max-height: 340px; overflow-y: auto; }
-.agroup { display: flex; align-items: center; gap: 6px; margin: 6px 0 2px; padding: 2px 2px; background: none; border: 0; color: var(--muted);
-  font-size: 11px; letter-spacing: 0.08em; text-transform: uppercase; font-weight: 600; cursor: pointer; width: 100%; text-align: left; }
-.agroup .n { font-weight: 400; letter-spacing: 0; }
-.agroup .gchev { transition: transform 0.15s; display: inline-block; width: 10px; }
-.agroup.closed .gchev { transform: rotate(-90deg); }
+.agroup { display: flex; align-items: center; gap: 8px; width: 100%; margin: 4px 0 0; padding: 7px 10px; text-align: left;
+  background: rgba(255, 255, 255, 0.04); border: 1px solid var(--line); border-radius: 8px; color: var(--text); cursor: pointer; }
+.agroup:hover { background: rgba(255, 255, 255, 0.08); }
+.agroup .gchev { flex: none; width: 14px; color: var(--accent); font-size: 18px; line-height: 1; }
+.agroup .gname { flex: 1; font-size: 12px; letter-spacing: 0.06em; text-transform: uppercase; font-weight: 600; }
+.agroup .n { flex: none; color: var(--muted); font-size: 11px; }
+.agroup:not(.closed) { border-color: rgba(180, 124, 255, 0.35); }
+.foldall { align-self: flex-end; margin-bottom: -2px; }
 .catlist { display: flex; flex-direction: column; gap: 4px; margin: 8px 0; }
 .catlist:empty::before { content: "No categories yet."; color: var(--muted); font-size: 12px; }
 .catrow { display: flex; gap: 6px; align-items: center; }
