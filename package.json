@@ -10,8 +10,10 @@
     "test": "node --test \"test/*.test.mjs\""
   },
   "dependencies": {
+    "@mapbox/vector-tile": "^3.0.0",
     "fflate": "^0.8.2",
-    "maplibre-gl": "^5.15.0"
+    "maplibre-gl": "^5.15.0",
+    "pbf": "^5.2.1"
   },
   "devDependencies": {
     "vite": "^7.2.4"

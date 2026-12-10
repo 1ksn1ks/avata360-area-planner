@@ -97,3 +97,6 @@ summary { cursor: pointer; color: var(--accent); font-size: 12px; }
   .panel-toggle { display: block; }
   .panel:not(.closed) ~ .panel-toggle { bottom: calc(55vh + 16px); }
 }
+
+.common { margin-top: 10px; }
+button:disabled { opacity: 0.45; cursor: default; }

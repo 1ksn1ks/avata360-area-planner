@@ -2,7 +2,7 @@
 
 Plan DJI Avata 360 waypoint missions one tile at a time. Pick a start point and a tile
 size. The globe is split into tiles around that point. Press **Next tile** before each
-flight to get the nearest tile you have not flown yet, with a back-and-forth route over it,
+flight to get the nearest tile you have not flown yet, with a route down its streets (or back-and-forth lines over it),
 ready as a DJI Fly mission file.
 
 The globe is the same as in step_by_step: MapLibre, the OpenFreeMap Liberty style and the
@@ -13,7 +13,7 @@ globe projection, with the same base layers held back on the zoomed-out globe.
 ```
 npm install
 npm run dev      # http://localhost:5173
-npm test         # grid, route and KMZ tests (Node)
+npm test         # grid, routes, streets and KMZ tests (Node)
 npm run build    # static site in dist/
 ```
 
@@ -35,7 +35,36 @@ npm run build    # static site in dist/
   list, and the old list comes back if you set the same grid again. **Save progress** writes
   everything to a JSON file.
 
-## The route
+## Street route (default)
+
+Flies down the middle of every street in the tile at a set **height above the street**
+(default 15 m), so the 360 camera sees the house fronts on both sides and the roofs.
+
+- **Streets** come from the same map tiles the globe draws (OpenMapTiles, OpenStreetMap data,
+  zoom 14). Residential streets are always included. Main roads, service roads (driveways, car
+  parks) and pedestrian streets are options. Motorways, footpaths, tracks and tunnels are never
+  included. Streets are cut at the tile edge, and the next tile picks them up.
+- **One flight covers every street** with as little doubling back as possible: dead ends are
+  flown out and back, and junctions are paired along the shortest extra distance. Streets that
+  don't connect inside the tile are joined by a straight hop, drawn dashed on the map.
+- **Houses**: every building outline within the roof check distance (default 10 m) of the
+  route lifts it to that house's roof plus the clearance (default 3 m). Most houses have no
+  height in OpenStreetMap: around Zagreb 1–31% do, depending on the area. Those count as the
+  **typical house height** (default 10 m). On the map, orange houses lifted the route, white
+  ones have a known height, and grey ones are unknown.
+- **Ground**: with "Follow the ground", heights come from the free AWS Terrain Tiles, which are
+  good to a few metres. The route then keeps the street height above the street, measured from
+  the **take-off spot**: either the green start point, or where you are now when planning on
+  site. The drone must take off there. Away from houses the line may sag up to 1.5 m under the
+  target, so small ground bumps don't each add a waypoint. Next to houses the rule is strict.
+- Waypoints come only where the route turns, climbs or descends. A 250 m tile in Zagreb is
+  about 40–65 waypoints and 8 minutes at 6 m/s.
+
+Not in the map data: trees, wires, lamp posts, cranes. Look along the streets before flying.
+For Zagreb, the city's ZG3D open data (data.zagreb.hr) has measured heights for every building.
+Loading it is a possible next step.
+
+## Grid route
 
 Back-and-forth lines over the tile plus an **edge overlap** past every side, so neighbouring
 tiles overlap. Lines run along the longer side unless you choose otherwise. **Crosshatch**

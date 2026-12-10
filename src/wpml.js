@@ -36,6 +36,8 @@ function placemarkFrom(proto, wp, k, speed) {
   x = setTag(x, 'wpml:index', String(k));
   for (const t of ['wpml:height', 'wpml:ellipsoidHeight', 'wpml:executeHeight']) x = setTag(x, t, fmt(wp.alt, 2));
   x = setTag(x, 'wpml:waypointSpeed', fmt(speed, 2));
+  // heights differ per waypoint (street mode): each point uses its own
+  x = setTag(x, 'wpml:useGlobalHeight', '0');
   return x;
 }
 
@@ -132,7 +134,7 @@ export function genericTemplateKml(route, speed, drone) {
         <wpml:index>${k}</wpml:index>
         <wpml:ellipsoidHeight>${fmt(wp.alt, 2)}</wpml:ellipsoidHeight>
         <wpml:height>${fmt(wp.alt, 2)}</wpml:height>
-        <wpml:useGlobalHeight>1</wpml:useGlobalHeight>
+        <wpml:useGlobalHeight>0</wpml:useGlobalHeight>
         <wpml:useGlobalSpeed>1</wpml:useGlobalSpeed>
         <wpml:useGlobalHeadingParam>1</wpml:useGlobalHeadingParam>
         <wpml:useGlobalTurnParam>1</wpml:useGlobalTurnParam>

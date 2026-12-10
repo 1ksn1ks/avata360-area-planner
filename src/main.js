@@ -1,6 +1,9 @@
 import { createGlobe } from './globe.js';
 import { makeGrid, nextTile, inSquare, distanceM, wrapLon, M_PER_DEG } from './grid.js';
 import { planRoute, ROUTE_DEFAULTS } from './route.js';
+import { planStreetRoute, STREET_DEFAULTS } from './streets.js';
+import { loadMapData } from './osmdata.js';
+import { loadGround } from './elevation.js';
 import { kmzFromTemplate, inspectTemplate, genericKmz, routeKml } from './wpml.js';
 
 const STORE = 'avata-tiles:v1';
@@ -9,7 +12,22 @@ const MAX_DRAWN = 3000;
 // ---------- state ----------
 const defaults = () => ({
   grid: null, // { lat, lon, size, anchor, limit }
-  route: { ...ROUTE_DEFAULTS, battery: 15, maxWaypoints: 200 },
+  route: {
+    ...ROUTE_DEFAULTS,
+    pattern: 'streets', // 'streets' | 'grid'
+    streetHeight: STREET_DEFAULTS.streetHeight,
+    houseHeight: STREET_DEFAULTS.houseHeight,
+    clearance: STREET_DEFAULTS.clearance,
+    roofDistance: STREET_DEFAULTS.roofDistance,
+    mainRoads: STREET_DEFAULTS.mainRoads,
+    serviceRoads: STREET_DEFAULTS.serviceRoads,
+    pedestrian: STREET_DEFAULTS.pedestrian,
+    terrain: true,
+    takeoff: 'start', // 'start' | 'here'
+    speed: 6,
+    battery: 15,
+    maxWaypoints: 200,
+  },
   done: {}, // gridKey -> [tile ids]
   selected: null,
   view: null,
@@ -41,6 +59,8 @@ const gridKey = (g) => `${g.lat.toFixed(7)}|${g.lon.toFixed(7)}|${g.size}|${g.an
 let grid = null;
 let userLoc = null;
 let currentRoute = null;
+let currentData = null; // street mode: { roads, buildings } for the selected tile
+let routeNote = null; // street mode: why there is no route / ground problems
 
 function doneSet() {
   return new Set(grid ? state.done[gridKey(state.grid)] || [] : []);
@@ -176,15 +196,58 @@ function drawRoute() {
   const src = map.getSource('route');
   if (!src) return;
   const feats = [];
-  if (currentRoute) {
+  if (currentRoute && currentRoute.waypoints.length) {
     const coords = currentRoute.waypoints.map((w) => [w.lon, w.lat]);
     // keep the line continuous across the antimeridian
     for (let k = 1; k < coords.length; k++) {
       while (coords[k][0] - coords[k - 1][0] > 180) coords[k][0] -= 360;
       while (coords[k][0] - coords[k - 1][0] < -180) coords[k][0] += 360;
     }
-    feats.push({ type: 'Feature', properties: { kind: 'line' }, geometry: { type: 'LineString', coordinates: coords } });
-    coords.forEach((c, k) => feats.push({ type: 'Feature', properties: { kind: k === 0 ? 'start' : k === coords.length - 1 ? 'end' : 'wp', n: k + 1 }, geometry: { type: 'Point', coordinates: c } }));
+    // one line per run of street / hop segments (hops are drawn dashed)
+    const kinds = currentRoute.legKinds || [];
+    let run = [coords[0]];
+    let kind = kinds[0] || 'street';
+    for (let k = 1; k < coords.length; k++) {
+      const kk = kinds[k - 1] || 'street';
+      if (kk !== kind) {
+        feats.push({ type: 'Feature', properties: { kind: 'line', leg: kind }, geometry: { type: 'LineString', coordinates: run } });
+        run = [coords[k - 1]];
+        kind = kk;
+      }
+      run.push(coords[k]);
+    }
+    feats.push({ type: 'Feature', properties: { kind: 'line', leg: kind }, geometry: { type: 'LineString', coordinates: run } });
+    const streets = currentRoute.pattern === 'streets';
+    coords.forEach((c, k) => feats.push({
+      type: 'Feature',
+      properties: {
+        kind: k === 0 ? 'start' : k === coords.length - 1 ? 'end' : 'wp',
+        alt: streets ? `${Math.round(currentRoute.waypoints[k].alt)} m` : '',
+      },
+      geometry: { type: 'Point', coordinates: c },
+    }));
+  }
+  src.setData({ type: 'FeatureCollection', features: feats });
+}
+
+// The houses street mode looked at: orange = lifted the route, white = known
+// height, grey = height unknown (counted as the typical house height).
+function drawHouses() {
+  const src = map.getSource('houses');
+  if (!src) return;
+  const feats = [];
+  if (currentRoute && currentRoute.pattern === 'streets' && currentData) {
+    const t = grid && grid.tileById(state.selected);
+    const raised = new Set(currentRoute.raised || []);
+    currentData.buildings.forEach((b, i) => {
+      const [lon, lat] = b.rings[0][0];
+      if (t && (lat < t.south - 0.0005 || lat > t.north + 0.0005 || lon < t.west - 0.0007 || lon > t.east + 0.0007)) return;
+      feats.push({
+        type: 'Feature',
+        properties: { state: raised.has(i) ? 'raised' : b.known ? 'known' : 'unknown', h: b.known ? `${Math.round(b.height)} m` : '' },
+        geometry: { type: 'Polygon', coordinates: b.rings },
+      });
+    });
   }
   src.setData({ type: 'FeatureCollection', features: feats });
 }
@@ -194,6 +257,7 @@ map.on('load', () => {
   map.addSource('tile-labels', { type: 'geojson', data: { type: 'FeatureCollection', features: [] } });
   map.addSource('limit', { type: 'geojson', data: { type: 'FeatureCollection', features: [] } });
   map.addSource('route', { type: 'geojson', data: { type: 'FeatureCollection', features: [] } });
+  map.addSource('houses', { type: 'geojson', data: { type: 'FeatureCollection', features: [] } });
   map.addLayer({
     id: 'tiles-fill', type: 'fill', source: 'tiles',
     paint: {
@@ -219,9 +283,35 @@ map.on('load', () => {
     paint: { 'line-color': '#ff3b7f', 'line-width': 2, 'line-dasharray': [3, 2] },
   });
   map.addLayer({
-    id: 'route-line', type: 'line', source: 'route', filter: ['==', ['get', 'kind'], 'line'],
+    id: 'houses-fill', type: 'fill', source: 'houses', minzoom: 14,
+    paint: {
+      'fill-color': ['match', ['get', 'state'], 'raised', '#ff8a3d', 'known', '#ffffff', '#8a94a3'],
+      'fill-opacity': ['match', ['get', 'state'], 'raised', 0.55, 0.18],
+    },
+  });
+  map.addLayer({
+    id: 'houses-line', type: 'line', source: 'houses', minzoom: 14,
+    paint: {
+      'line-color': ['match', ['get', 'state'], 'raised', '#ff6a00', 'known', '#ffffff', '#6b7585'],
+      'line-width': 1,
+    },
+  });
+  map.addLayer({
+    id: 'houses-label', type: 'symbol', source: 'houses', minzoom: 17,
+    filter: ['!=', ['get', 'h'], ''],
+    layout: { 'text-field': ['get', 'h'], 'text-font': ['Noto Sans Regular'], 'text-size': 10 },
+    paint: { 'text-color': '#3a2200', 'text-halo-color': '#ffffff', 'text-halo-width': 1 },
+  });
+  map.addLayer({
+    id: 'route-line', type: 'line', source: 'route',
+    filter: ['all', ['==', ['get', 'kind'], 'line'], ['!=', ['get', 'leg'], 'transit']],
     layout: { 'line-join': 'round', 'line-cap': 'round' },
-    paint: { 'line-color': '#ffcc00', 'line-width': 2.5 },
+    paint: { 'line-color': '#ffcc00', 'line-width': 3 },
+  });
+  map.addLayer({
+    id: 'route-hop', type: 'line', source: 'route',
+    filter: ['all', ['==', ['get', 'kind'], 'line'], ['==', ['get', 'leg'], 'transit']],
+    paint: { 'line-color': '#ffffff', 'line-width': 2, 'line-dasharray': [2, 2] },
   });
   map.addLayer({
     id: 'route-points', type: 'circle', source: 'route', filter: ['!=', ['get', 'kind'], 'line'],
@@ -231,8 +321,18 @@ map.on('load', () => {
       'circle-stroke-color': '#000', 'circle-stroke-width': 1,
     },
   });
+  map.addLayer({
+    id: 'route-alt', type: 'symbol', source: 'route', minzoom: 16.5,
+    filter: ['all', ['!=', ['get', 'kind'], 'line'], ['!=', ['get', 'alt'], '']],
+    layout: {
+      'text-field': ['get', 'alt'], 'text-font': ['Noto Sans Regular'], 'text-size': 11,
+      'text-offset': [0, -1.1], 'text-allow-overlap': false,
+    },
+    paint: { 'text-color': '#000', 'text-halo-color': '#ffcc00', 'text-halo-width': 1.5 },
+  });
   drawTiles();
   drawRoute();
+  drawHouses();
 });
 
 map.on('moveend', () => {
@@ -380,25 +480,84 @@ function selectTile(id, fit = true) {
   if (t && fit) fitTile(t);
 }
 
-function refreshRoute() {
+function streetOpts() {
+  const r = state.route;
+  const here = r.takeoff === 'here' && userLoc;
+  return {
+    streetHeight: r.streetHeight, houseHeight: r.houseHeight, clearance: r.clearance,
+    roofDistance: r.roofDistance, mainRoads: r.mainRoads, serviceRoads: r.serviceRoads,
+    pedestrian: r.pedestrian, speed: r.speed,
+    startNear: userLoc || (state.grid ? { lat: state.grid.lat, lon: state.grid.lon } : null),
+    takeoff: here ? userLoc : 'start',
+  };
+}
+
+let routeToken = 0;
+async function refreshRoute() {
+  const token = ++routeToken;
   const t = grid && state.selected ? grid.tileById(state.selected) : null;
+  routeNote = null;
   if (!t) {
     currentRoute = null;
+    currentData = null;
     $('t-info').hidden = true;
     drawRoute();
+    drawHouses();
     return;
   }
+
+  if (state.route.pattern === 'grid') {
+    currentData = null;
+    try {
+      currentRoute = { ...planRoute(t, routeOpts()), pattern: 'grid' };
+    } catch (err) {
+      currentRoute = null;
+      toast(err.message, true);
+    }
+    drawRoute();
+    drawHouses();
+    renderTileInfo(t);
+    return;
+  }
+
+  // streets: needs the map data (and ground heights) for this tile first
+  currentRoute = null;
+  drawRoute();
+  renderTileInfo(t, 'Loading streets and houses…');
   try {
-    currentRoute = planRoute(t, routeOpts());
+    const data = await loadMapData(t);
+    if (token !== routeToken) return;
+    const opts = streetOpts();
+    let ground = null;
+    if (state.route.terrain) {
+      try {
+        const pad = 0.0006;
+        ground = await loadGround(
+          { south: t.south - pad, north: t.north + pad, west: t.west - pad, east: t.east + pad },
+          opts.takeoff !== 'start' ? [opts.takeoff] : [],
+        );
+      } catch (err) {
+        routeNote = `Ground heights failed (${err.message}). Flat ground assumed.`;
+      }
+      if (token !== routeToken) return;
+    }
+    currentData = data;
+    currentRoute = { ...planStreetRoute(t, data, opts, ground), pattern: 'streets' };
+    if (state.route.terrain && !currentRoute.stats.terrain && currentRoute.waypoints.length && !routeNote) {
+      routeNote = 'No ground heights for this place. Flat ground assumed.';
+    }
   } catch (err) {
+    if (token !== routeToken) return;
     currentRoute = null;
-    toast(err.message, true);
+    currentData = null;
+    routeNote = err.message;
   }
   drawRoute();
+  drawHouses();
   renderTileInfo(t);
 }
 
-function renderTileInfo(t) {
+function renderTileInfo(t, loading = null) {
   const r = currentRoute;
   const s = state.route;
   const flown = doneSet().has(t.id);
@@ -407,35 +566,77 @@ function renderTileInfo(t) {
   $('t-status').textContent = flown ? 'flown' : 'not flown';
   $('t-status').className = 'pill' + (flown ? ' flown' : '');
   $('t-done').textContent = flown ? 'Mark not flown' : 'Mark flown';
-  if (!r) return;
-
-  const rows = [
-    ['Tile', `${Math.round(t.widthM)} × ${Math.round(t.heightM)} m`],
-    ['Centre', `${t.center.lat.toFixed(6)}, ${t.center.lon.toFixed(6)}`],
-    ['Lines', `${r.dir === 'ew' ? 'east–west' : 'north–south'}${s.crosshatch ? ' + crosshatch' : ''}`],
-    ['Waypoints', String(r.waypoints.length)],
-    ['Route length', fmtM(r.lengthM)],
-  ];
-  if (userLoc) rows.push(['To and from you', fmtM(r.approachM)]);
-  rows.push(['Flight time (est.)', fmtT(r.seconds)]);
-  $('t-stats').innerHTML = rows.map(([a, b]) => `<dt>${a}</dt><dd>${b}</dd>`).join('');
+  const canExport = !!(r && r.waypoints.length >= 2);
+  $('t-kmz').disabled = !canExport;
+  $('t-kml').disabled = !canExport;
+  if (loading || !r) {
+    $('t-stats').innerHTML = `<dt>${esc(loading || 'No route')}</dt><dd></dd>`;
+    $('t-warn').innerHTML = routeNote && !loading ? `<li class="bad">${esc(routeNote)}</li>` : '';
+    return;
+  }
 
   const warn = [];
+  let rows;
+  if (r.pattern === 'streets') {
+    const st = r.stats;
+    if (!r.waypoints.length) {
+      $('t-stats').innerHTML = '<dt>No streets of the chosen kinds in this tile.</dt><dd></dd>';
+      $('t-warn').innerHTML = '<li>Try main roads, service roads or pedestrian streets, or pick another tile.</li>';
+      $('t-kmz').disabled = true;
+      $('t-kml').disabled = true;
+      return;
+    }
+    rows = [
+      ['Tile', `${Math.round(t.widthM)} × ${Math.round(t.heightM)} m`],
+      ['Streets flown', fmtM(r.streetM)],
+      ['Route length', fmtM(r.lengthM)],
+      ['Waypoints', String(r.waypoints.length)],
+      ['Height', st.altMin === st.altMax ? `${st.altMin} m` : `${st.altMin}–${st.altMax} m`],
+      ['Houses', `${st.buildings} (${st.knownHeights} with a known height)`],
+      ['Lifted over', `${st.raisedBy} house${st.raisedBy === 1 ? '' : 's'}`],
+      ['Ground', st.terrain ? `varies ${st.groundRange.toFixed(1)} m` : 'flat (assumed)'],
+      ['Take off at', s.takeoff === 'here' && userLoc ? 'where you are now' : 'the green start point'],
+      ['Flight time (est.)', fmtT(r.seconds)],
+    ];
+    if (st.buildings && st.knownHeights / st.buildings < 0.5) {
+      warn.push(['', `Only ${st.knownHeights} of ${st.buildings} houses have a known height. The rest count as ${s.houseHeight} m. Look for taller buildings on the map before flying.`]);
+    }
+    if (st.transits) warn.push(['', `${st.transits} straight hop${st.transits === 1 ? '' : 's'} (dashed) between streets that do not connect, over houses.`]);
+    if (st.altMax > 120) warn.push(['bad', `Up to ${st.altMax} m above take-off: over the 120 m limit in the EU and most countries.`]);
+    if (routeNote) warn.push(['bad', routeNote]);
+    if (s.takeoff === 'here') {
+      if (!userLoc) warn.push(['bad', 'Take off "where I am now" needs location on (top right). Using the green start point.']);
+      else if (distanceM(userLoc, t.center) > 1000) warn.push(['bad', `You are ${fmtM(distanceM(userLoc, t.center))} from this tile. Heights are measured from where you are now: switch to "the green start point" unless you are flying from here.`]);
+    }
+    warn.push(['', 'Trees, wires, lamp posts and cranes are not in the map data. Look along the streets before flying.']);
+  } else {
+    rows = [
+      ['Tile', `${Math.round(t.widthM)} × ${Math.round(t.heightM)} m`],
+      ['Centre', `${t.center.lat.toFixed(6)}, ${t.center.lon.toFixed(6)}`],
+      ['Lines', `${r.dir === 'ew' ? 'east–west' : 'north–south'}${s.crosshatch ? ' + crosshatch' : ''}`],
+      ['Waypoints', String(r.waypoints.length)],
+      ['Route length', fmtM(r.lengthM)],
+    ];
+    if (userLoc) rows.push(['To and from you', fmtM(r.approachM)]);
+    rows.push(['Flight time (est.)', fmtT(r.seconds)]);
+    if (s.altitude > 120) warn.push(['', 'Above 120 m: over the legal limit in the EU and most countries.']);
+  }
+  $('t-stats').innerHTML = rows.map(([a, b]) => `<dt>${a}</dt><dd>${esc(b)}</dd>`).join('');
+
   if (r.waypoints.length > s.maxWaypoints) {
-    warn.push(['bad', `${r.waypoints.length} waypoints, over your max of ${s.maxWaypoints}. Widen the line spacing or use smaller tiles.`]);
+    warn.unshift(['bad', `${r.waypoints.length} waypoints, over your max of ${s.maxWaypoints}. Use smaller tiles${r.pattern === 'grid' ? ' or wider line spacing' : ''}.`]);
   }
   if (r.seconds > s.battery * 60) {
-    warn.push(['bad', `About ${Math.ceil(r.seconds / 60)} min, over the ${s.battery} min battery budget. Use smaller tiles, wider spacing or more speed.`]);
+    warn.unshift(['bad', `About ${Math.ceil(r.seconds / 60)} min, over the ${s.battery} min battery budget. Use smaller tiles or more speed.`]);
   }
-  if (s.altitude > 120) warn.push(['', 'Above 120 m: over the legal limit in the EU and most countries.']);
   if (userLoc) {
     const far = Math.max(...r.waypoints.map((w) => distanceM(userLoc, w)));
-    if (far > 500) warn.push(['', `The route goes ${fmtM(far)} from you. Keep the drone in sight.`]);
+    if (far > 500 && distanceM(userLoc, t.center) < 2000) warn.push(['', `The route goes ${fmtM(far)} from you. Keep the drone in sight.`]);
   } else {
-    warn.push(['', 'Turn on location (top right) so the route starts at the corner nearest you and the distance is checked.']);
+    warn.push(['', 'Turn on location (top right) so the route starts nearest you.']);
   }
   if (!state.template) warn.push(['', 'No DJI Fly template loaded. The KMZ will be generic WPML, and DJI Fly will probably not open it.']);
-  $('t-warn').innerHTML = warn.map(([cls, msg]) => `<li class="${cls}">${msg}</li>`).join('');
+  $('t-warn').innerHTML = warn.map(([cls, msg]) => `<li class="${cls}">${esc(msg)}</li>`).join('');
 }
 
 $('t-next').addEventListener('click', () => {
@@ -486,12 +687,14 @@ $('t-kml').addEventListener('click', () => {
 const ROUTE_INPUTS = {
   'r-alt': 'altitude', 'r-spacing': 'spacing', 'r-speed': 'speed', 'r-margin': 'margin',
   'r-battery': 'battery', 'r-maxwp': 'maxWaypoints',
+  's-height': 'streetHeight', 's-house': 'houseHeight', 's-clear': 'clearance', 's-roofdist': 'roofDistance',
 };
 for (const [id, key] of Object.entries(ROUTE_INPUTS)) {
   $(id).value = state.route[key];
   $(id).addEventListener('change', () => {
     const v = num(id);
-    if (!Number.isFinite(v) || v < Number($(id).min || 0)) {
+    const max = $(id).max === '' ? Infinity : Number($(id).max);
+    if ($(id).value === '' || !Number.isFinite(v) || v < Number($(id).min || 0) || v > max) {
       $(id).value = state.route[key];
       return toast('That value is not allowed.', true);
     }
@@ -506,10 +709,36 @@ $('r-dir').addEventListener('change', () => {
   save();
   refreshRoute();
 });
-$('r-cross').checked = !!state.route.crosshatch;
-$('r-cross').addEventListener('change', () => {
-  state.route.crosshatch = $('r-cross').checked;
+const ROUTE_CHECKS = {
+  'r-cross': 'crosshatch', 's-main': 'mainRoads', 's-service': 'serviceRoads', 's-ped': 'pedestrian', 's-terrain': 'terrain',
+};
+for (const [id, key] of Object.entries(ROUTE_CHECKS)) {
+  $(id).checked = !!state.route[key];
+  $(id).addEventListener('change', () => {
+    state.route[key] = $(id).checked;
+    save();
+    refreshRoute();
+  });
+}
+
+function showPattern() {
+  const streets = state.route.pattern === 'streets';
+  $('opts-streets').hidden = !streets;
+  $('opts-grid').hidden = streets;
+}
+$('r-pattern').value = state.route.pattern;
+showPattern();
+$('r-pattern').addEventListener('change', () => {
+  state.route.pattern = $('r-pattern').value;
   save();
+  showPattern();
+  refreshRoute();
+});
+$('s-takeoff').value = state.route.takeoff;
+$('s-takeoff').addEventListener('change', () => {
+  state.route.takeoff = $('s-takeoff').value;
+  save();
+  if (state.route.takeoff === 'here' && !userLoc) toast('Turn on location (top right) first.');
   refreshRoute();
 });
 

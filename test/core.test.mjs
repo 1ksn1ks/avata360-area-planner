@@ -138,6 +138,7 @@ function fakeDjiFlyKmz() {
         <wpml:ellipsoidHeight>30</wpml:ellipsoidHeight>
         <wpml:height>30</wpml:height>
         <wpml:waypointSpeed>5</wpml:waypointSpeed>
+        <wpml:useGlobalHeight>1</wpml:useGlobalHeight>
         <wpml:waypointHeadingParam><wpml:waypointHeadingMode>followWayline</wpml:waypointHeadingMode></wpml:waypointHeadingParam>
         <wpml:actionGroup><wpml:actionGroupId>0</wpml:actionGroupId><wpml:action><wpml:actionActuatorFunc>takePhoto</wpml:actionActuatorFunc></wpml:action></wpml:actionGroup>
       </Placemark>`;
@@ -190,6 +191,20 @@ test('template KMZ is rewritten with our waypoints and keeps everything else', (
     assert.ok(Math.abs(first[1] - route.waypoints[0].lat) < 1e-7);
     assert.ok(/<wpml:height>70<\/wpml:height>/.test(xml));
     assert.ok(!/<wpml:height>30<\/wpml:height>/.test(xml));
+    assert.ok(!xml.includes('<wpml:useGlobalHeight>1'), 'each waypoint keeps its own height');
+  }
+});
+
+test('per-waypoint heights survive the template rewrite', () => {
+  const route = {
+    waypoints: [{ lat: 45.78, lon: 15.95, alt: 15 }, { lat: 45.781, lon: 15.95, alt: 27.4 }, { lat: 45.782, lon: 15.95, alt: 18 }],
+    lengthM: 222, seconds: 60,
+  };
+  const out = unzipSync(kmzFromTemplate(fakeDjiFlyKmz(), route, 6));
+  for (const name of ['wpmz/template.kml', 'wpmz/waylines.wpml']) {
+    const xml = strFromU8(out[name]);
+    const hs = [...xml.matchAll(/<wpml:height>([^<]+)<\/wpml:height>/g)].map((m) => Number(m[1]));
+    assert.deepEqual(hs, [15, 27.4, 18]);
   }
 });
 
