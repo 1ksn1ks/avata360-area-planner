@@ -179,3 +179,9 @@ a generic WPML KMZ, which DJI Fly will probably not open.
   not the Avata 360. It needs one real test (steps 1–4 above).
 - **Limits**: DJI publishes no Avata 360 mission limits (max waypoints, height, speed). The
   "Max waypoints" field defaults to 200. Set it to whatever DJI Fly allows.
+
+## License
+
+MIT: free for anyone to use, copy, change and put in their own apps, including paid ones.
+Keep the copyright line from [LICENSE](LICENSE) in your copy. The code comes with no warranty:
+check every route before you fly it.
