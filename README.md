@@ -269,9 +269,11 @@ Mobile, Windows and Onboard). DJI Fly only opens missions stored under its own n
    Copy the mission's folder name (the long ID) into **DJI Fly mission ID**. A pasted path or
    file name works too.
 3. Pick a tile and **Download KMZ**. The file already has the mission's name.
-4. Paste it into that mission's folder and replace the old file (**Copy file name** helps if
-   the browser renamed it). Open DJI Fly, open the mission and check the route on the map
-   before flying.
+4. Keep two File Explorer windows open: **Downloads**, and the mission folder (Copy folder
+   path, paste it into the address bar, Enter). Drag the file across and choose **Replace**
+   (**Copy file name** helps if the browser renamed it). Open DJI Fly, open the mission and
+   check the route on the map before flying. For the next flight it is just Download KMZ, drag,
+   Replace.
 
 Tested on a DJI RC 2 with the Avata 360 (2026-12-10): DJI Fly opened the app's plain KMZ once
 it had the mission's name. Optionally, load the mission's own `.kmz` under **Template file**:
