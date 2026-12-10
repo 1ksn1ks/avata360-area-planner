@@ -180,6 +180,18 @@ a generic WPML KMZ, which DJI Fly will probably not open.
 - **Limits**: DJI publishes no Avata 360 mission limits (max waypoints, height, speed). The
   "Max waypoints" field defaults to 200. Set it to whatever DJI Fly allows.
 
+## What each height sees
+
+![Drone view at 15, 30, 45 and 60 m](docs/altitude-preview.png)
+
+Rendered from the same OpenStreetMap buildings the planner uses, drawn as plain blocks on flat
+ground (no trees, wires or roof shapes). Rough guide for a 360 camera over family houses:
+
+- **15 m** (streets): front walls, doors and windows up close. The best height for house fronts.
+- **30 m** (garden lines): roofs plus the backs of the houses at an angle.
+- **45 m**: mostly roofs; walls only at a slant. Covers whole blocks at once.
+- **60 m**: a roof map. Walls are thin slivers.
+
 ## License
 
 MIT: free for anyone to use, copy, change and put in their own apps, including paid ones.
