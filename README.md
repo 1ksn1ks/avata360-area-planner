@@ -259,20 +259,26 @@ saved.
 ## Getting the mission onto the drone
 
 DJI Fly has no import button, and the Avata 360 has no SDK (DJI's SDK list says No for
-Mobile, Windows and Onboard). DJI Fly only opens missions it made itself, stored as
+Mobile, Windows and Onboard). DJI Fly only opens missions stored under its own names, in
 `/Android/data/dji.go.v5/files/waypoint/<UUID>/<UUID>.kmz` on the controller. So:
 
-1. In DJI Fly, make a waypoint mission with 2 points and no actions, and save it.
-2. Copy its `.kmz` from the controller to the PC, then load it in **DJI Fly setup**.
-   The app shows the drone model id and settings it read from it.
-3. Pick a tile and **Download KMZ**. The file keeps the template's name, with our waypoints
-   written into DJI Fly's own file. Everything else in the file is kept.
-4. Copy it back over the original, restart DJI Fly, open the mission, and check the route on
-   the map before flying.
+1. In DJI Fly, make a waypoint mission with 2 points, save it and close DJI Fly.
+2. Plug the controller into the PC by USB. In **DJI Fly setup**, press **Copy folder path** and
+   paste it into File Explorer's address bar
+   (`This PC\DJI RC 2\Internal shared storage\Android\data\dji.go.v5\files\waypoint`).
+   Copy the mission's folder name (the long ID) into **DJI Fly mission ID**. A pasted path or
+   file name works too.
+3. Pick a tile and **Download KMZ**. The file already has the mission's name.
+4. Paste it into that mission's folder and replace the old file (**Copy file name** helps if
+   the browser renamed it). Open DJI Fly, open the mission and check the route on the map
+   before flying.
 
-On Windows the `Android/data` folder can be hidden on the controller. Litchi's guide
-suggests Android File Transfer on a Mac, or a microSD card. Without a template the app writes
-a generic WPML KMZ, which DJI Fly will probably not open.
+Tested on a DJI RC 2 with the Avata 360 (2026-12-10): DJI Fly opened the app's plain KMZ once
+it had the mission's name. Optionally, load the mission's own `.kmz` under **Template file**:
+the route is then written into DJI Fly's file and every DJI Fly setting in it is kept. DJI Fly
+(wpmz 1.0.2) keeps the waypoints only in `waylines.wpml`; the app reads them from there.
+
+A web page cannot reach the controller itself, so the copying stays a manual step.
 
 ## Not confirmed yet
 

@@ -220,21 +220,34 @@
 
     <section class="card" id="sec-template">
       <h2>DJI FLY SETUP</h2>
-      <p class="hint">Needed once: DJI Fly only opens missions it made itself, so the app writes its routes
-        into one of yours.</p>
+      <p class="hint">Needed once: DJI Fly only opens its own missions, so the app writes each route into one
+        you made.</p>
+      <div id="rc-box" class="rc">
+        <label class="row">DJI Fly mission ID<input id="rc-id" type="text" spellcheck="false" autocomplete="off"
+          placeholder="paste the mission folder name" /></label>
+        <p class="rules-small">Download KMZ names the file after this mission, ready to paste over the old one.</p>
+        <div class="btns rc-btns">
+          <button id="rc-copy-path" type="button">Copy folder path</button>
+          <button id="rc-copy-name" type="button">Copy file name</button>
+        </div>
+        <code id="rc-path" class="rc-path"></code>
+      </div>
+      <details class="more">
+        <summary>Template file (optional)</summary>
+        <p class="rules-small">The app writes the route into a mission DJI Fly made, so every DJI Fly setting is kept. Without one it writes a plain mission, which DJI Fly opens when the file has the mission's name.</p>
       <input id="tpl-file" type="file" accept=".kmz,application/vnd.google-earth.kmz,application/zip" />
       <div id="tpl-info" class="info" hidden></div>
       <button id="tpl-clear" type="button" hidden>Remove template</button>
+      </details>
       <details class="more" open>
         <summary>How?</summary>
         <ol class="steps">
-          <li>In DJI Fly, make a waypoint mission with 2 points anywhere and save it.</li>
-          <li>Connect the controller to the PC by USB. Open
-            <code>Android/data/dji.go.v5/files/waypoint/</code>. The newest folder holds your mission
-            <code>.kmz</code>.</li>
-          <li>Load that <code>.kmz</code> above.</li>
-          <li>For each flight: Download KMZ (it keeps the same name) and copy it back over the old one.
-            Restart DJI Fly, open the mission and check the route before you press Go.</li>
+          <li>In DJI Fly, make a waypoint mission with 2 points anywhere, save it and close DJI Fly.</li>
+          <li>Plug the controller into the PC by USB. Press <b>Copy folder path</b>, paste it into File Explorer's
+            address bar and press Enter. Copy the mission's folder name (the long ID) into <b>DJI Fly mission ID</b>.</li>
+          <li>For each flight: <b>Download KMZ</b> (it already has the mission's name), then paste it into that
+            mission folder and replace the old file. Keep DJI Fly closed while you copy.</li>
+          <li>Open DJI Fly, open the mission and check the route before you press Go.</li>
         </ol>
       </details>
     </section>

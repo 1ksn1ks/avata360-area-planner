@@ -117,8 +117,9 @@ function renderSummaries() {
   sum('sec-route', r.pattern === 'grid'
     ? `Grid · ${r.altitude} m · ${r.spacing} m apart · ${r.battery} min`
     : `Streets ${r.streetHeight} m${r.gardens ? ` + gardens ${r.gardenHeight} m` : ''} · ${r.battery} min`);
-  sum('sec-template', state.template ? `ready · ${state.template.name}` : 'not set up yet');
-  document.getElementById('sec-template').classList.toggle('todo', !state.template);
+  const slot = rcSlot();
+  sum('sec-template', slot ? `mission ${slot.slice(0, 8)}…` : state.template ? `ready · ${state.template.name}` : 'not set up yet');
+  document.getElementById('sec-template').classList.toggle('todo', !state.template && !slot);
   const ca = curArea();
   const nA = state.areas.length;
   sum('sec-area', !nA ? 'none yet' : `${nA} saved${ca ? ` · ${ca.name}${areaPlan && areaPlan.ok ? ` · ${areaPlan.pieces.length === 1 ? '1 flight' : `${areaPlan.pieces.length} flights`}` : ''}` : ''}`);
@@ -1390,7 +1391,7 @@ function renderTileInfo(t, loading = null) {
     // (a grid levelled over the lowest ground starts next to that spot instead)
     warn.push(['', 'Turn on location (top right) so the route starts nearest you.']);
   }
-  if (!state.template) warn.push(['bad', 'DJI Fly setup is not done yet, so DJI Fly may not open this KMZ. It takes a minute, once: see DJI Fly setup below.']);
+  if (!state.template && !rcSlot()) warn.push(['bad', 'DJI Fly setup is not done yet: pick the DJI Fly mission to write into, so the KMZ gets its name. It takes a minute, once: see DJI Fly setup below.']);
   // problems stay in view; the rest are notes under Details
   const bad = warn.filter(([cls]) => cls === 'bad');
   const notes = warn.filter(([cls]) => cls !== 'bad');
@@ -1452,15 +1453,11 @@ $('t-kmz').addEventListener('click', () => {
   if (!currentRoute) return;
   const t = selectedTile();
   try {
-    if (state.template) {
-      const bytes = kmzFromTemplate(b64ToBytes(state.template.b64), currentRoute, state.route.speed);
-      download(state.template.name, new Blob([bytes], { type: 'application/vnd.google-earth.kmz' }));
-      toast(`Saved as ${state.template.name}. Copy it over the original on the controller.`);
-    } else {
-      const bytes = genericKmz(currentRoute, state.route.speed, null);
-      download(`avata_${t.label.replace(/\s+/g, '_')}.kmz`, new Blob([bytes], { type: 'application/vnd.google-earth.kmz' }));
-      toast('Generic KMZ saved. Load a DJI Fly template for one the drone will take.');
-    }
+    const name = kmzName(t);
+    download(name, new Blob([routeKmz(currentRoute)], { type: 'application/vnd.google-earth.kmz' }));
+    toast(rcSlot()
+      ? `Saved as ${name}. Paste it into the mission's folder on the controller and replace the old file (DJI Fly setup: Copy folder path).`
+      : `Saved as ${name}. Set the mission in DJI Fly setup so the file gets its name, or rename it by hand.`);
   } catch (err) {
     toast(err.message, true);
   }
@@ -2162,9 +2159,6 @@ $('tpl-file').addEventListener('change', async (e) => {
     state.template = { name: file.name, b64: bytesToB64(bytes) };
     save();
     renderTemplate();
-renderAreaCard();
-$('g-show').addEventListener('change', () => setShowGrid($('g-show').checked));
-applyGridVisibility();
     refreshRoute();
     toast('Template loaded.');
   } catch (err) {
@@ -2177,6 +2171,64 @@ $('tpl-clear').addEventListener('click', () => {
   renderTemplate();
   refreshRoute();
 });
+
+// ---------- the DJI Fly mission the routes go into ----------
+// DJI Fly opens a KMZ when it has the name of one of its own missions. So the
+// downloaded file is named after the mission, and the folder path and file
+// name can be copied for pasting in File Explorer (a web page cannot reach the
+// controller itself).
+const MISSION_ID = /[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}/;
+function rcSlot() {
+  return state.rcMission || (state.template && MISSION_ID.exec(state.template.name)?.[0].toUpperCase()) || null;
+}
+function rcPath() {
+  const folder = 'This PC\\DJI RC 2\\Internal shared storage\\Android\\data\\dji.go.v5\\files\\waypoint';
+  return rcSlot() ? `${folder}\\${rcSlot()}` : folder;
+}
+
+function renderMission() {
+  const slot = rcSlot();
+  if (document.activeElement !== $('rc-id')) $('rc-id').value = slot || '';
+  $('rc-copy-name').disabled = !slot;
+  $('rc-path').textContent = rcPath();
+  renderSummaries();
+}
+
+// the KMZ for a route: written into the template when there is one, plain otherwise
+function routeKmz(r) {
+  return state.template ? kmzFromTemplate(b64ToBytes(state.template.b64), r, state.route.speed) : genericKmz(r, state.route.speed, null);
+}
+// the downloaded file's name: the mission's, so it goes straight over the old one
+function kmzName(t) {
+  const id = rcSlot();
+  if (id) return `${id}.kmz`;
+  if (state.template) return state.template.name;
+  return `avata_${t.label.replace(/\s+/g, '_')}.kmz`;
+}
+
+async function copyText(text, what) {
+  try {
+    await navigator.clipboard.writeText(text);
+    toast(`${what} copied: ${text}`);
+  } catch {
+    window.prompt(`Copy the ${what.toLowerCase()}:`, text);
+  }
+}
+
+$('rc-id').addEventListener('input', () => {
+  const m = MISSION_ID.exec($('rc-id').value); // a pasted path or file name works too
+  state.rcMission = m ? m[0].toUpperCase() : null;
+  save();
+  renderMission();
+  refreshRoute(); // the "setup not done" warning
+});
+$('rc-id').addEventListener('change', () => {
+  const typed = $('rc-id').value.trim();
+  $('rc-id').value = rcSlot() || '';
+  if (typed && !state.rcMission) toast('That is not a mission ID (like B49B8958-457C-471D-A1C0-33102378E186).', true);
+});
+$('rc-copy-path').addEventListener('click', () => copyText(rcPath(), 'Folder path'));
+$('rc-copy-name').addEventListener('click', () => rcSlot() && copyText(`${rcSlot()}.kmz`, 'File name'));
 
 // ---------- project files, shapes, history ----------
 const BACKUP = 'avata-tiles:backup'; // the data from before the last open / merge
@@ -2429,6 +2481,9 @@ if (state.grid) {
   gridNote();
 }
 renderTemplate();
+$('g-show').addEventListener('change', () => setShowGrid($('g-show').checked));
+applyGridVisibility();
+renderMission();
 if (state.grid && !state.grids[gridKey(state.grid)]) state.grids[gridKey(state.grid)] = { ...state.grid };
 if (!state.mode) state.mode = (state.areas.length && !state.grid) || isAreaId(state.selected) ? 'areas' : 'tiles';
 applyMode();

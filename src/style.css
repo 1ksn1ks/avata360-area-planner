@@ -263,3 +263,11 @@ button.quiet:hover { color: var(--bad); border-color: rgba(255, 107, 107, 0.5); 
 
 /* DJI Fly setup still to do */
 #sec-template.todo .card-sum { color: var(--warn); opacity: 1; }
+
+/* the controller (DJI Fly setup) */
+.rc { margin: 8px 0; padding: 8px 10px; border-radius: 8px; border: 1px solid var(--line); background: rgba(255, 255, 255, 0.03); }
+.rc input#rc-id { font-family: ui-monospace, Consolas, monospace; font-size: 12px; }
+.rc-btns { flex-wrap: wrap; }
+.rc-btns button { flex: 1 1 auto; font-size: 12px; }
+.rc-path { display: block; margin-top: 6px; font-size: 11px; color: var(--muted); word-break: break-all; }
+.rc-path:empty { display: none; }

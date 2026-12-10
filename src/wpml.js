@@ -71,12 +71,15 @@ export function inspectTemplate(bytes) {
   const tpl = names.find((n) => /(^|\/)template\.kml$/i.test(n));
   const wl = names.find((n) => /(^|\/)waylines\.wpml$/i.test(n));
   if (!tpl && !wl) throw new Error('Not a DJI waypoint KMZ: no template.kml or waylines.wpml inside.');
-  const text = strFromU8(files[tpl || wl]);
+  // DJI Fly (Avata 360, wpmz 1.0.2) keeps the waypoints only in waylines.wpml;
+  // other apps put them in template.kml too. Read both, template first.
+  const docs = [tpl, wl].filter(Boolean).map((n) => strFromU8(files[n]));
+  const text = docs.join('\n');
   return {
     files: names,
     droneEnumValue: readTag(text, 'wpml:droneEnumValue'),
     droneSubEnumValue: readTag(text, 'wpml:droneSubEnumValue'),
-    waypointCount: (text.match(PLACEMARK) || []).length,
+    waypointCount: Math.max(...docs.map((d) => (d.match(PLACEMARK) || []).length)),
     heightMode: readTag(text, 'wpml:heightMode') || readTag(text, 'wpml:executeHeightMode'),
     finishAction: readTag(text, 'wpml:finishAction'),
     // how the drone turns at waypoints: "...Stop..." = stops at every one
