@@ -1,6 +1,6 @@
 // Back-and-forth ("lawnmower") route over one tile, optionally followed by a
 // second pass at right angles (crosshatch), which helps 3D reconstruction.
-import { distanceM, wrapLon, tileFrame } from './grid.js';
+import { distanceM, wrapLon, tileFrame, makeGrid } from './grid.js';
 
 export const ROUTE_DEFAULTS = {
   altitude: 60, // m above the take-off point
@@ -79,4 +79,26 @@ export function planRoute(tile, opts = {}) {
     : 0;
   const seconds = (lengthM + approachM) / p.speed + waypoints.length * p.turnSeconds;
   return { waypoints, lengthM, approachM, seconds, dir };
+}
+
+/**
+ * The biggest tile size (a multiple of 10 m) whose lawnmower flight fits in
+ * budgetSeconds, taking off from the middle of the tile. The time grows with
+ * the size, so a binary search finds it. null when even 20 m tiles don't fit.
+ * @param where { lat, lon, anchor, rotation }: the grid's start point
+ */
+export function fitGridSize(where, opts, budgetSeconds, maxSize = 5000) {
+  const time = (size) => {
+    const t = makeGrid({ ...where, size }).tileAt(where.lat, where.lon);
+    return planRoute(t, { ...opts, startNear: t.center }).seconds;
+  };
+  let lo = 2; // in tens of metres
+  let hi = maxSize / 10;
+  if (time(lo * 10) > budgetSeconds) return null;
+  while (lo < hi) {
+    const mid = Math.ceil((lo + hi) / 2);
+    if (time(mid * 10) <= budgetSeconds) lo = mid;
+    else hi = mid - 1;
+  }
+  return { size: lo * 10, seconds: time(lo * 10) };
 }

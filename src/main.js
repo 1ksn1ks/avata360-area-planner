@@ -1,6 +1,6 @@
 import { createGlobe } from './globe.js';
 import { makeGrid, nextTile, distanceM, wrapLon, M_PER_DEG, foldRotation, boxAround } from './grid.js';
-import { planRoute, ROUTE_DEFAULTS } from './route.js';
+import { planRoute, ROUTE_DEFAULTS, fitGridSize } from './route.js';
 import { planStreetRoute, STREET_DEFAULTS, streetRotation } from './streets.js';
 import { loadMapData } from './osmdata.js';
 import { loadGround } from './elevation.js';
@@ -508,8 +508,25 @@ $('g-fit').addEventListener('click', async () => {
   const lat = num('g-lat');
   const lon = num('g-lon');
   if ($('g-lat').value === '' || $('g-lon').value === '' || !Number.isFinite(lat) || !Number.isFinite(lon)) return toast('Set the start point first.', true);
-  if (state.route.pattern !== 'streets') return toast('Fitting is for the street route. Switch the pattern to streets.', true);
   const budget = state.route.battery * 60;
+  if (state.route.pattern === 'grid') {
+    // the lawnmower's time depends only on the settings, not the map: fit it
+    // exactly, keeping 5% for flying to the tile from where you really take off
+    let fit = null;
+    try {
+      fit = fitGridSize({ lat, lon, anchor: $('g-anchor').value, rotation: num('g-rot') }, { ...routeOpts(), startNear: null }, 0.95 * budget);
+    } catch (err) {
+      return toast(err.message, true);
+    }
+    if (!fit) {
+      $('g-note').textContent = `Even 20 m tiles take longer than ${state.route.battery} min with these settings. Widen the line spacing or raise the speed.`;
+      return;
+    }
+    const s = state.route;
+    $('g-size').value = fit.size;
+    $('g-note').textContent = `${fit.size} m tiles fit your ${s.battery} min battery: about ${fmtT(fit.seconds)} per flight at ${s.altitude} m, lines ${s.spacing} m apart${s.crosshatch ? ', crosshatched' : ''}, ${s.speed} m/s, taking off in the middle of the tile. Press Make grid to use it. Tiles you marked flown stay with the old tile size.`;
+    return;
+  }
   const target = 0.9 * budget; // most tiles fit whole; the busiest ones drop a few garden lines
   const btn = $('g-fit');
   btn.disabled = true;

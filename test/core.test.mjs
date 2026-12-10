@@ -270,3 +270,16 @@ test('lawnmower lines turn with a turned tile', () => {
   assert.ok(Math.abs(bearing - 110) < 0.2, `bearing ${bearing}`);
   assert.ok(Math.abs(distanceM(a, b) - 200) < 0.5);
 });
+
+test('fit to battery, grid pattern: the biggest tile whose lawnmower fits', async () => {
+  const { fitGridSize } = await import('../src/route.js');
+  const opts = { altitude: 60, spacing: 40, speed: 8, margin: 10 };
+  const fit = fitGridSize({ ...ZG }, opts, 15 * 60);
+  assert.ok(fit && fit.size % 10 === 0 && fit.seconds <= 900, JSON.stringify(fit));
+  const bigger = makeGrid({ ...ZG, size: fit.size + 10 }).tileAt(ZG.lat, ZG.lon);
+  assert.ok(planRoute(bigger, { ...opts, startNear: bigger.center }).seconds > 900, 'one step bigger does not fit');
+  // crosshatch flies everything twice: smaller tiles; turned grids work too
+  assert.ok(fitGridSize({ ...ZG }, { ...opts, crosshatch: true }, 900).size < fit.size);
+  assert.ok(Math.abs(fitGridSize({ ...ZG, rotation: 30 }, opts, 900).size - fit.size) <= 20);
+  assert.equal(fitGridSize({ ...ZG }, { ...opts, speed: 0.01 }, 60), null);
+});

@@ -104,7 +104,10 @@ hard budget:
   never left out. The panel says what was dropped.
 - **Fit to battery** (next to the tile size) tries tile sizes around the start point and picks
   the biggest whose flights take at most 90% of the battery on average. Fewer, bigger tiles
-  mean fewer flights for the same area.
+  mean fewer flights for the same area. With the **grid** pattern the time depends only on
+  the settings (height, line spacing, speed, margin, crosshatch), not the map, so it is fitted
+  exactly: the biggest size, to 10 m, whose flight takes at most 95% of the battery, taking off
+  in the middle of the tile.
 - **Turns at waypoints** are timed from your DJI Fly template: about 1 s for flying through in
   curves, 3 s where the drone stops at each waypoint (and for the generic KMZ). DJI Fly's own
   waypoints are reported to fly curves.
