@@ -518,20 +518,24 @@ map.on('click', (e) => {
     return;
   }
   if (drawing) return addDraftPoint(e);
-  // a flight of the drawn area wins over the grid tile under it
-  if (areaPlan && areaPlan.ok) {
-    const q = areaPlan.plane.toXY(e.lngLat.lng, e.lngLat.lat);
-    const n = areaPlan.pieces.findIndex((p) => pointInRing(q, p.area.ring));
-    if (n >= 0) return selectTile(`area:${n + 1}`, false);
+  // each mode answers only for its own things, so clicks never land on the other:
+  // Tiles picks grid tiles, My areas picks areas and their flights
+  if (currentMode() === 'areas') {
+    if (areaPlan && areaPlan.ok) {
+      const q = areaPlan.plane.toXY(e.lngLat.lng, e.lngLat.lat);
+      const n = areaPlan.pieces.findIndex((p) => pointInRing(q, p.area.ring));
+      if (n >= 0) return selectTile(`area:${n + 1}`, false);
+    }
+    // another saved area: open it
+    const shown = visibleAreaIds();
+    for (const o of state.areas) {
+      if (o.id === state.activeArea || !shown.has(o.id)) continue;
+      const plane = areaPlane(o.ring);
+      if (pointInRing(plane.toXY(e.lngLat.lng, e.lngLat.lat), o.ring.map(([lon, lat]) => plane.toXY(lon, lat)))) return openArea(o.id, false);
+    }
+    return;
   }
-  // another saved area: open it
-  const shown = visibleAreaIds();
-  for (const o of state.areas) {
-    if (o.id === state.activeArea || !shown.has(o.id)) continue;
-    const plane = areaPlane(o.ring);
-    if (pointInRing(plane.toXY(e.lngLat.lng, e.lngLat.lat), o.ring.map(([lon, lat]) => plane.toXY(lon, lat)))) return openArea(o.id, false);
-  }
-  if (!grid || state.showGrid === false || currentMode() !== 'tiles') return;
+  if (!grid || state.showGrid === false) return;
   const t = grid.tileAt(e.lngLat.lat, e.lngLat.lng);
   if (!t) return;
   if (!grid.inLimit(t.center, state.grid.limit)) {

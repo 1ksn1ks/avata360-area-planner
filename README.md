@@ -15,7 +15,8 @@ From top to bottom, in three numbered steps and then the extras:
 1. **Tiles | My areas**: choose where to fly. *Tiles* covers a whole region in squares (the
    **Tiles** card: Next tile, and Grid settings). *My areas* is for shapes you draw yourself (the
    **My areas** card). Only the chosen one is shown. In My areas the grid is hidden, but flown tiles
-   stay as a faint green trace, like the other saved areas behind the tiles.
+   stay as a faint green trace, like the other saved areas behind the tiles. Map taps follow the mode:
+   in Tiles they pick tiles, in My areas they pick areas and their flights, never the other.
 2. **Flight**: the picked tile or area flight: flight time, length and heights in tiles, how much
    of the houses it sees, problems in red, **Can I fly here?**, a big **Download KMZ** and
    **Mark flown**. Everything else is under **Details**. Until sending is set up, a button here
