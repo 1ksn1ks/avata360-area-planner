@@ -263,9 +263,17 @@ Mobile, Windows and Onboard). DJI Fly only opens missions stored under its own n
 `/Android/data/dji.go.v5/files/waypoint/<UUID>/<UUID>.kmz` on the controller. So:
 
 1. In DJI Fly, make a waypoint mission with 2 points, save it and close DJI Fly.
-2. Plug the controller into the PC by USB. In **DJI Fly setup**, press **Copy folder path** and
-   paste it into File Explorer's address bar
-   (`This PC\DJI RC 2\Internal shared storage\Android\data\dji.go.v5\files\waypoint`).
+2. Plug the controller into the computer by USB. In **DJI Fly setup**, pick your computer
+   (Windows / macOS / Linux; it starts on the one you use) and press **Copy folder path**:
+   - **Windows**: `This PC\DJI RC 2\Internal shared storage\Android\data\dji.go.v5\files\waypoint`.
+     Paste it into File Explorer's address bar.
+   - **Linux**: `/Internal shared storage/Android/data/dji.go.v5/files/waypoint`. Open the
+     controller in the file manager (choose File transfer on the controller if it asks), press
+     Ctrl+L and paste it at the end of the address (`mtp://<controller>`).
+   - **macOS**: Finder cannot open Android devices. Use the free
+     [OpenMTP](https://openmtp.ganeshrvel.com/), pick the controller and open
+     `/Android/data/dji.go.v5/files/waypoint` folder by folder.
+
    Copy the mission's folder name (the long ID) into **DJI Fly mission ID**. A pasted path or
    file name works too.
 3. Pick a tile and **Download KMZ**. The file already has the mission's name.

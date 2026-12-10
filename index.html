@@ -230,7 +230,13 @@
           <button id="rc-copy-path" type="button">Copy folder path</button>
           <button id="rc-copy-name" type="button">Copy file name</button>
         </div>
+        <div id="rc-os" class="rc-os" role="group" aria-label="Your computer">
+          <button type="button" data-os="windows">Windows</button>
+          <button type="button" data-os="mac">macOS</button>
+          <button type="button" data-os="linux">Linux</button>
+        </div>
         <code id="rc-path" class="rc-path"></code>
+        <p id="rc-os-help" class="rules-small"></p>
       </div>
       <details class="more">
         <summary>Template file (optional)</summary>
@@ -243,11 +249,12 @@
         <summary>How?</summary>
         <ol class="steps">
           <li>In DJI Fly, make a waypoint mission with 2 points anywhere, save it and close DJI Fly.</li>
-          <li>Plug the controller into the PC by USB. Press <b>Copy folder path</b>, paste it into File Explorer's
-            address bar and press Enter. Copy the mission's folder name (the long ID) into <b>DJI Fly mission ID</b>.</li>
-          <li>For each flight: <b>Download KMZ</b> (it already has the mission's name). Keep two File Explorer
-            windows open: <b>Downloads</b>, and the mission folder (<b>Copy folder path</b>, paste it into the
-            address bar, Enter). Drag the file across and choose <b>Replace</b>. Keep DJI Fly closed while you copy.</li>
+          <li>Plug the controller into the computer by USB. Press <b>Copy folder path</b> and follow the line under
+            the path (Windows, macOS and Linux each reach the controller their own way). Copy the mission's folder
+            name (the long ID) into <b>DJI Fly mission ID</b>.</li>
+          <li>For each flight: <b>Download KMZ</b> (it already has the mission's name). Keep two windows open:
+            your <b>Downloads</b> folder and the mission folder. Drag the file across and choose <b>Replace</b>.
+            Keep DJI Fly closed while you copy.</li>
           <li>Open DJI Fly, open the mission and check the route before you press Go.</li>
         </ol>
       </details>

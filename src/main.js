@@ -2187,9 +2187,34 @@ const MISSION_ID = /[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-
 function rcSlot() {
   return state.rcMission || (state.template && MISSION_ID.exec(state.template.name)?.[0].toUpperCase()) || null;
 }
+// the computer the controller is plugged into: each reaches it its own way
+const OSES = {
+  windows: {
+    name: 'Windows',
+    help: "Paste it into File Explorer's address bar and press Enter. (Another controller or a phone: put its name in place of DJI RC 2.)",
+  },
+  linux: {
+    name: 'Linux',
+    help: 'Open the controller in your file manager (on the controller, choose File transfer if it asks). Press Ctrl+L and paste this at the end of the address that shows, then press Enter.',
+  },
+  mac: {
+    name: 'macOS',
+    help: 'Finder cannot open the controller: use the free OpenMTP app (openmtp.ganeshrvel.com). Pick the controller, open these folders one by one, then drag the KMZ in.',
+  },
+};
+function detectOs() {
+  const p = String((navigator.userAgentData && navigator.userAgentData.platform) || navigator.platform || navigator.userAgent).toLowerCase();
+  if (p.includes('mac')) return 'mac';
+  if (p.includes('linux') || p.includes('x11') || p.includes('cros')) return 'linux';
+  return 'windows';
+}
+const rcOs = () => (OSES[state.rcOs] ? state.rcOs : detectOs());
 function rcPath() {
-  const folder = 'This PC\\DJI RC 2\\Internal shared storage\\Android\\data\\dji.go.v5\\files\\waypoint';
-  return rcSlot() ? `${folder}\\${rcSlot()}` : folder;
+  const inside = ['Internal shared storage', 'Android', 'data', 'dji.go.v5', 'files', 'waypoint', ...(rcSlot() ? [rcSlot()] : [])];
+  const os = rcOs();
+  if (os === 'windows') return ['This PC', 'DJI RC 2', ...inside].join('\\');
+  if (os === 'linux') return `/${inside.join('/')}`; // after mtp://<controller>
+  return `/${inside.slice(1).join('/')}`; // OpenMTP shows the storage separately
 }
 
 function renderMission() {
@@ -2197,6 +2222,12 @@ function renderMission() {
   if (document.activeElement !== $('rc-id')) $('rc-id').value = slot || '';
   $('rc-copy-name').disabled = !slot;
   $('rc-path').textContent = rcPath();
+  const os = rcOs();
+  for (const b of document.querySelectorAll('#rc-os button')) {
+    b.classList.toggle('on', b.dataset.os === os);
+    b.setAttribute('aria-pressed', String(b.dataset.os === os));
+  }
+  $('rc-os-help').textContent = OSES[os].help;
   renderSummaries();
 }
 
@@ -2234,6 +2265,13 @@ $('rc-id').addEventListener('change', () => {
   if (typed && !state.rcMission) toast('That is not a mission ID (like B49B8958-457C-471D-A1C0-33102378E186).', true);
 });
 $('rc-copy-path').addEventListener('click', () => copyText(rcPath(), 'Folder path'));
+$('rc-os').addEventListener('click', (e) => {
+  const b = e.target.closest('button[data-os]');
+  if (!b) return;
+  state.rcOs = b.dataset.os;
+  save();
+  renderMission();
+});
 $('rc-copy-name').addEventListener('click', () => rcSlot() && copyText(`${rcSlot()}.kmz`, 'File name'));
 
 // ---------- project files, shapes, history ----------
