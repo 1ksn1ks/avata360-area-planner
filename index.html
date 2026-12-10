@@ -23,7 +23,7 @@
       <ol>
         <li><b>Choose where.</b> <i>Tiles</i> covers a whole region in squares. <i>My areas</i> lets you draw your own shapes.</li>
         <li><b>Pick a flight</b> on the map. Its route shows, with the flight time and how much of the houses it sees.</li>
-        <li><b>Download KMZ</b> and copy it to the controller (set up <i>DJI Fly setup</i> once). Mark it flown afterwards.</li>
+        <li><b>Download KMZ</b> and copy it to the controller (set up <i>Send to drone</i> once). Mark it flown afterwards.</li>
       </ol>
       <button id="intro-close" class="primary" type="button">Got it</button>
     </section>
@@ -33,7 +33,7 @@
       <button id="mode-areas" type="button" role="tab">My areas<span>draw your own shapes</span></button>
     </div>
 
-    <section class="card" id="sec-grid">
+    <section class="card step" id="sec-grid" data-step="1">
       <h2>TILES</h2>
       <div id="g-ready" hidden>
         <button id="t-next" class="primary big" type="button">Next tile</button>
@@ -76,7 +76,7 @@
       </details>
     </section>
 
-    <section class="card" id="sec-area" hidden>
+    <section class="card step" id="sec-area" data-step="1" hidden>
       <h2>MY AREAS</h2>
       <div class="btns">
         <button id="a-draw" type="button" class="primary">Draw area</button>
@@ -111,7 +111,7 @@
       </details>
     </section>
 
-    <section class="card" id="sec-flight">
+    <section class="card step main" id="sec-flight" data-step="2">
       <h2>FLIGHT</h2>
       <p id="f-empty" class="hint">Pick a tile or an area flight on the map to see its route here.</p>
       <div id="t-info" class="info" hidden>
@@ -125,13 +125,12 @@
             <span><i class="poor"></i><b id="t-poor"></b>poorly</span>
           </div>
         </div>
-        <dl id="t-stats"></dl>
+        <dl id="t-stats" class="stats"></dl>
+        <button id="t-setup" type="button" class="cta" hidden>Set up sending to the drone first <span>once, about a minute</span></button>
         <ul id="t-warn" class="warn"></ul>
         <div id="t-rules" class="rules"></div>
-        <div class="btns">
-          <button id="t-kmz" class="primary" type="button">Download KMZ</button>
-          <button id="t-done" type="button">Mark flown</button>
-        </div>
+        <button id="t-kmz" class="primary big" type="button">Download KMZ</button>
+        <button id="t-done" type="button" class="wide">Mark flown</button>
         <details id="t-more" class="more">
           <summary id="t-more-sum">Details</summary>
           <dl id="t-stats-more"></dl>
@@ -141,6 +140,55 @@
       </div>
     </section>
 
+    <section class="card step" id="sec-template" data-step="3">
+      <h2>SEND TO DRONE</h2>
+      <p class="hint">Once: in DJI Fly, make a waypoint mission with 2 points anywhere, save it and close DJI Fly.
+        Plug the controller into the computer by USB.</p>
+      <ol class="substeps">
+        <li>
+          <span class="sublabel">Your computer</span>
+          <div id="rc-os" class="rc-os" role="group" aria-label="Your computer">
+            <button type="button" data-os="windows">Windows</button>
+            <button type="button" data-os="mac">macOS</button>
+            <button type="button" data-os="linux">Linux</button>
+          </div>
+        </li>
+        <li>
+          <span class="sublabel">Open the missions folder on the controller</span>
+          <button id="rc-copy-path" type="button" class="wide accent-outline">Copy folder path</button>
+          <code id="rc-path" class="rc-path"></code>
+          <p id="rc-os-help" class="rules-small"></p>
+        </li>
+        <li>
+          <label class="sublabel" for="rc-id">Paste the mission's folder name (the long ID) here</label>
+          <input id="rc-id" type="text" spellcheck="false" autocomplete="off" placeholder="B49B8958-457C-…" />
+          <p class="rules-small">Download KMZ then names each file after this mission: drag it into the mission
+            folder and choose Replace. <button id="rc-copy-name" type="button" class="linkbtn">Copy file name</button></p>
+        </li>
+      </ol>
+      <details class="more" id="rc-how">
+        <summary>How does it work?</summary>
+        <ol class="steps">
+          <li>In DJI Fly, make a waypoint mission with 2 points anywhere, save it and close DJI Fly.</li>
+          <li>Plug the controller into the computer by USB. Press <b>Copy folder path</b> and follow the line under
+            the path (Windows, macOS and Linux each reach the controller their own way). Copy the mission's folder
+            name (the long ID) into the box in step 3.</li>
+          <li>For each flight: <b>Download KMZ</b> (it already has the mission's name). Keep two windows open:
+            your <b>Downloads</b> folder and the mission folder. Drag the file across and choose <b>Replace</b>.
+            Keep DJI Fly closed while you copy.</li>
+          <li>Open DJI Fly, open the mission and check the route before you press Go.</li>
+        </ol>
+      </details>
+      <details class="more">
+        <summary>Template file (optional)</summary>
+        <p class="rules-small">The app writes the route into a mission DJI Fly made, so every DJI Fly setting is kept. Without one it writes a plain mission, which DJI Fly opens when the file has the mission's name.</p>
+        <input id="tpl-file" type="file" accept=".kmz,application/vnd.google-earth.kmz,application/zip" />
+        <div id="tpl-info" class="info" hidden></div>
+        <button id="tpl-clear" type="button" hidden>Remove template</button>
+      </details>
+    </section>
+
+    <p class="group-label">More</p>
     <section class="card" id="sec-route">
       <h2>FLIGHT SETTINGS</h2>
       <label class="row">Pattern
@@ -218,54 +266,13 @@
       </details>
     </section>
 
-    <section class="card" id="sec-template">
-      <h2>DJI FLY SETUP</h2>
-      <p class="hint">Needed once: DJI Fly only opens its own missions, so the app writes each route into one
-        you made.</p>
-      <div id="rc-box" class="rc">
-        <label class="row">DJI Fly mission ID<input id="rc-id" type="text" spellcheck="false" autocomplete="off"
-          placeholder="paste the mission folder name" /></label>
-        <p class="rules-small">Download KMZ names the file after this mission, ready to paste over the old one.</p>
-        <div class="btns rc-btns">
-          <button id="rc-copy-path" type="button">Copy folder path</button>
-          <button id="rc-copy-name" type="button">Copy file name</button>
-        </div>
-        <div id="rc-os" class="rc-os" role="group" aria-label="Your computer">
-          <button type="button" data-os="windows">Windows</button>
-          <button type="button" data-os="mac">macOS</button>
-          <button type="button" data-os="linux">Linux</button>
-        </div>
-        <code id="rc-path" class="rc-path"></code>
-        <p id="rc-os-help" class="rules-small"></p>
-      </div>
-      <details class="more">
-        <summary>Template file (optional)</summary>
-        <p class="rules-small">The app writes the route into a mission DJI Fly made, so every DJI Fly setting is kept. Without one it writes a plain mission, which DJI Fly opens when the file has the mission's name.</p>
-      <input id="tpl-file" type="file" accept=".kmz,application/vnd.google-earth.kmz,application/zip" />
-      <div id="tpl-info" class="info" hidden></div>
-      <button id="tpl-clear" type="button" hidden>Remove template</button>
-      </details>
-      <details class="more" open>
-        <summary>How?</summary>
-        <ol class="steps">
-          <li>In DJI Fly, make a waypoint mission with 2 points anywhere, save it and close DJI Fly.</li>
-          <li>Plug the controller into the computer by USB. Press <b>Copy folder path</b> and follow the line under
-            the path (Windows, macOS and Linux each reach the controller their own way). Copy the mission's folder
-            name (the long ID) into <b>DJI Fly mission ID</b>.</li>
-          <li>For each flight: <b>Download KMZ</b> (it already has the mission's name). Keep two windows open:
-            your <b>Downloads</b> folder and the mission folder. Drag the file across and choose <b>Replace</b>.
-            Keep DJI Fly closed while you copy.</li>
-          <li>Open DJI Fly, open the mission and check the route before you press Go.</li>
-        </ol>
-      </details>
-    </section>
 
     <section class="card" id="sec-data">
       <h2>SAVE &amp; SHARE</h2>
       <p class="hint">Your work is saved in this browser. Use a project file to back it up or share it.</p>
       <label class="row">Project name<input id="d-name" type="text" maxlength="80" /></label>
+      <button id="d-save" type="button" class="primary wide">Save project file</button>
       <div class="btns files">
-        <button id="d-save" type="button" class="primary">Save project file</button>
         <label class="filebtn">Open project<input id="d-open" type="file" accept=".json,application/json" /></label>
         <label class="filebtn">Merge a project<input id="d-merge" type="file" accept=".json,application/json" /></label>
       </div>
@@ -274,7 +281,7 @@
         <summary>What do Open and Merge do?</summary>
         <p class="hint">A project file holds your areas, flown tiles and flights, grids, settings and history.
           <b>Open</b> replaces your data with the file (yours is backed up first, and Undo brings it back).
-          <b>Merge</b> adds someone else's file to yours and loses nothing. Your DJI Fly setup stays on this device.</p>
+          <b>Merge</b> adds someone else's file to yours and loses nothing. Your Send to drone setup stays on this device.</p>
       </details>
       <details class="more">
         <summary>Map files (GeoJSON, KML)</summary>

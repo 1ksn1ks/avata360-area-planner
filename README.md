@@ -10,17 +10,20 @@ globe projection, with the same base layers held back on the zoomed-out globe.
 
 ## The panel
 
-From top to bottom:
+From top to bottom, in three numbered steps and then the extras:
 
 1. **Tiles | My areas**: choose where to fly. *Tiles* covers a whole region in squares (the
    **Tiles** card: Next tile, and Grid settings). *My areas* is for shapes you draw yourself (the
    **My areas** card). Only the chosen one is shown, and the grid is hidden in My areas.
-2. **Flight**: the picked tile or area flight: flight time, length, heights, how much of the
-   houses it sees, problems in red, **Can I fly here?**, **Download KMZ** and **Mark flown**.
-   Everything else is under **Details**.
-3. **Flight settings**: pattern, heights, speed and battery; the rest under **More settings**.
-4. **DJI Fly setup**: needed once, so DJI Fly opens the routes.
-5. **Save & share**: project files, map files (GeoJSON / KML) and the history.
+2. **Flight**: the picked tile or area flight: flight time, length and heights in tiles, how much
+   of the houses it sees, problems in red, **Can I fly here?**, a big **Download KMZ** and
+   **Mark flown**. Everything else is under **Details**. Until sending is set up, a button here
+   leads to step 3.
+3. **Send to drone**: set up once (your computer, the folder path, the DJI Fly mission ID); then
+   each flight is Download KMZ, drag, Replace.
+
+Under **More**: **Flight settings** (pattern, heights, speed and battery; the rest under **More
+settings**) and **Save & share** (project files, map files (GeoJSON / KML) and the history).
 
 New users get a three-step **Getting started** box; the **?** at the top brings it back.
 
@@ -263,7 +266,7 @@ Mobile, Windows and Onboard). DJI Fly only opens missions stored under its own n
 `/Android/data/dji.go.v5/files/waypoint/<UUID>/<UUID>.kmz` on the controller. So:
 
 1. In DJI Fly, make a waypoint mission with 2 points, save it and close DJI Fly.
-2. Plug the controller into the computer by USB. In **DJI Fly setup**, pick your computer
+2. Plug the controller into the computer by USB. In **Send to drone**, pick your computer
    (Windows / macOS / Linux; it starts on the one you use) and press **Copy folder path**:
    - **Windows**: `This PC\DJI RC 2\Internal shared storage\Android\data\dji.go.v5\files\waypoint`.
      Paste it into File Explorer's address bar.
@@ -274,7 +277,7 @@ Mobile, Windows and Onboard). DJI Fly only opens missions stored under its own n
      [OpenMTP](https://openmtp.ganeshrvel.com/), pick the controller and open
      `/Android/data/dji.go.v5/files/waypoint` folder by folder.
 
-   Copy the mission's folder name (the long ID) into **DJI Fly mission ID**. A pasted path or
+   Copy the mission's folder name (the long ID) into the box in step 3. A pasted path or
    file name works too.
 3. Pick a tile and **Download KMZ**. The file already has the mission's name.
 4. Keep two File Explorer windows open: **Downloads**, and the mission folder (Copy folder

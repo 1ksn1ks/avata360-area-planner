@@ -94,7 +94,8 @@ function setupCards() {
     const btn = document.createElement('button');
     btn.type = 'button';
     btn.className = 'card-head';
-    btn.innerHTML = `<span class="card-title">${h2.textContent}</span><span class="card-sum"></span><span class="chev" aria-hidden="true"></span>`;
+    const step = card.dataset.step ? `<span class="step-n" aria-hidden="true">${card.dataset.step}</span>` : '';
+    btn.innerHTML = `${step}<span class="card-title">${h2.textContent}</span><span class="card-sum"></span><span class="chev" aria-hidden="true"></span>`;
     h2.textContent = '';
     h2.appendChild(btn);
     btn.addEventListener('click', () => setCardOpen(card, card.classList.contains('collapsed')));
@@ -728,6 +729,7 @@ let rulesToken = 0;
 // the "Can I fly here?" check for the route in the Flight card
 async function renderRules() {
   const box = $('t-rules');
+  box.className = 'rules';
   const token = ++rulesToken;
   const r = currentRoute;
   if (state.showRules === false) {
@@ -759,8 +761,10 @@ async function renderRules() {
     box.innerHTML = `<div class="rules-head">Can I fly here? <span class="muted">could not check (${esc(err.message)})</span></div><p class="rules-small">${official}</p>`;
     return;
   }
-  const top = res.items.slice(0, 3);
-  const rest = res.items.slice(3);
+  const nTop = res.level === 'red' ? 2 : 1; // the rest fold away
+  const top = res.items.slice(0, nTop);
+  const rest = res.items.slice(nTop);
+  box.className = `rules lvl-${res.level}`;
   const li = (i) => `<li class="${i.level === 'red' ? 'bad' : ''}">${esc(i.text)}</li>`;
   box.innerHTML = `
     <div class="rules-head lvl-${res.level}">Can I fly here? <b>${VERDICT[res.level]}</b></div>
@@ -1284,7 +1288,8 @@ function renderTileInfo(t, loading = null) {
   $('t-kml').disabled = !canExport;
   renderCover(loading ? null : r);
   if (loading || !r) {
-    $('t-stats').innerHTML = `<dt>${esc(loading || 'No route')}</dt><dd></dd>`;
+    $('t-stats').innerHTML = `<div class="stat wide"><dt>${esc(loading || 'No route')}</dt></div>`;
+    $('t-setup').hidden = true;
     $('t-warn').innerHTML = routeNote && !loading ? `<li class="bad">${esc(routeNote)}</li>` : '';
     renderRules();
     return;
@@ -1295,7 +1300,8 @@ function renderTileInfo(t, loading = null) {
   if (r.pattern === 'streets') {
     const st = r.stats;
     if (!r.waypoints.length) {
-      $('t-stats').innerHTML = '<dt>No streets of the chosen kinds in this tile.</dt><dd></dd>';
+      $('t-stats').innerHTML = '<div class="stat wide"><dt>No streets of the chosen kinds in this tile.</dt></div>';
+      $('t-setup').hidden = true;
       $('t-warn').innerHTML = '<li>Try main roads, service roads or pedestrian streets, or pick another tile.</li>';
       $('t-kmz').disabled = true;
       $('t-kml').disabled = true;
@@ -1373,7 +1379,14 @@ function renderTileInfo(t, loading = null) {
   const top = TOP_ROWS.map((k) => rows.find(([a]) => a === k)).filter(Boolean);
   const rest = rows.filter((r) => !top.includes(r));
   const dl = (list) => list.map(([a, b]) => `<dt>${a}</dt><dd>${esc(b)}</dd>`).join('');
-  $('t-stats').innerHTML = dl(top);
+  // big numbers in tiles: "7 min 24 s" over "of your 15 min"
+  const tile = ([a, b]) => {
+    const m = /^(.*?)\s*((?:of your|\().*)$/.exec(b);
+    const main = m ? m[1] : b;
+    const sub = m ? m[2].replace(/^\((.*)\)$/, '$1') : '';
+    return `<div class="stat"><dt>${a.replace(' (est.)', '')}</dt><dd>${esc(main)}${sub ? `<small>${esc(sub)}</small>` : ''}</dd></div>`;
+  };
+  $('t-stats').innerHTML = top.map(tile).join('');
   $('t-stats-more').innerHTML = dl(rest);
   const fsum = document.querySelector('#sec-flight .card-sum');
   if (fsum) fsum.textContent = `${flightLabel(t)} · ${fmtT(r.seconds)}`;
@@ -1391,7 +1404,7 @@ function renderTileInfo(t, loading = null) {
     // (a grid levelled over the lowest ground starts next to that spot instead)
     warn.push(['', 'Turn on location (top right) so the route starts nearest you.']);
   }
-  if (!state.template && !rcSlot()) warn.push(['bad', 'DJI Fly setup is not done yet: pick the DJI Fly mission to write into, so the KMZ gets its name. It takes a minute, once: see DJI Fly setup below.']);
+  $('t-setup').hidden = !!(state.template || rcSlot()); // sending to the drone is not set up yet
   // problems stay in view; the rest are notes under Details
   const bad = warn.filter(([cls]) => cls === 'bad');
   const notes = warn.filter(([cls]) => cls !== 'bad');
@@ -1456,11 +1469,19 @@ $('t-kmz').addEventListener('click', () => {
     const name = kmzName(t);
     download(name, new Blob([routeKmz(currentRoute)], { type: 'application/vnd.google-earth.kmz' }));
     toast(rcSlot()
-      ? `Saved as ${name}. Paste it into the mission's folder on the controller and replace the old file (DJI Fly setup: Copy folder path).`
-      : `Saved as ${name}. Set the mission in DJI Fly setup so the file gets its name, or rename it by hand.`);
+      ? `Saved as ${name}. Paste it into the mission's folder on the controller and replace the old file (Send to drone: Copy folder path).`
+      : `Saved as ${name}. Set the mission in Send to drone so the file gets its name, or rename it by hand.`);
   } catch (err) {
     toast(err.message, true);
   }
+});
+
+$('t-setup').addEventListener('click', () => {
+  const card = $('sec-template');
+  setCardOpen(card, true);
+  card.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  card.classList.add('flash');
+  setTimeout(() => card.classList.remove('flash'), 1600);
 });
 
 $('t-kml').addEventListener('click', () => {

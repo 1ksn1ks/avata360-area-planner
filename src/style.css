@@ -12,6 +12,7 @@
 }
 
 * { box-sizing: border-box; }
+[hidden] { display: none !important; } /* (author display rules would beat the attribute) */
 html, body { margin: 0; height: 100%; background: #0b0e13; color: var(--text);
   font: 14px/1.4 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
 #map { position: fixed; inset: 0; }
@@ -275,3 +276,77 @@ button.quiet:hover { color: var(--bad); border-color: rgba(255, 107, 107, 0.5); 
 .rc-os { display: flex; gap: 4px; margin-top: 8px; }
 .rc-os button { flex: 1; padding: 4px 6px; font-size: 12px; color: var(--muted); background: none; }
 .rc-os button.on { color: var(--text); border-color: var(--accent); background: rgba(63, 182, 255, 0.12); }
+
+/* ---------- visual pass: clear steps, clear buttons ---------- */
+/* inputs sit in, buttons stand out */
+input, select { background: rgba(0, 0, 0, 0.28); border-color: rgba(255, 255, 255, 0.14); }
+input:focus, select:focus { outline: none; border-color: var(--accent); }
+button { background: rgba(255, 255, 255, 0.1); border-color: rgba(255, 255, 255, 0.2); font-weight: 500; }
+button:hover:not(:disabled) { background: rgba(255, 255, 255, 0.16); border-color: rgba(255, 255, 255, 0.32); }
+button.primary { background: var(--accent); color: #04121d; border-color: transparent; font-weight: 650;
+  box-shadow: 0 2px 10px rgba(63, 182, 255, 0.25); }
+button.primary:hover:not(:disabled) { background: #6cc8ff; border-color: transparent; }
+button.big { width: 100%; padding: 12px; font-size: 15px; margin-top: 10px; border-radius: 10px; }
+button.wide { width: 100%; margin: 6px 0 0; }
+button.accent-outline { color: var(--accent); border-color: rgba(63, 182, 255, 0.6); background: rgba(63, 182, 255, 0.1); font-weight: 600; }
+button.accent-outline:hover:not(:disabled) { background: rgba(63, 182, 255, 0.18); border-color: var(--accent); }
+.linkbtn, .linkbtn:hover:not(:disabled) { background: none; border: 0; box-shadow: none; }
+.linkbtn:hover:not(:disabled) { text-decoration: underline; }
+.filebtn { background: rgba(255, 255, 255, 0.1); border-color: rgba(255, 255, 255, 0.2); font-weight: 500; }
+.filebtn:hover { background: rgba(255, 255, 255, 0.16); }
+.modes button, .modes button:hover:not(:disabled) { border: 0; }
+.agroup { font-weight: 400; }
+
+/* card headers: readable titles, numbered steps */
+.card h2 { color: var(--text); }
+.card-title { font-size: 12.5px; font-weight: 700; letter-spacing: 0.1em; }
+.card-head, .card-head:hover:not(:disabled) { background: none; border: 0; box-shadow: none; align-items: center; }
+.step-n { flex: none; display: inline-grid; place-items: center; width: 20px; height: 20px; border-radius: 99px;
+  background: var(--accent); color: #04121d; font-size: 11px; font-weight: 800; letter-spacing: 0; }
+.card.main { border-color: rgba(63, 182, 255, 0.35); background: rgba(63, 182, 255, 0.05); }
+.group-label { display: flex; align-items: center; gap: 8px; margin: 16px 2px 8px; color: var(--muted);
+  font-size: 11px; font-weight: 600; letter-spacing: 0.14em; text-transform: uppercase; }
+.group-label::after { content: ""; flex: 1; height: 1px; background: var(--line); }
+.card.flash { animation: flash 1.6s ease-out; }
+@keyframes flash { 0%, 30% { box-shadow: 0 0 0 2px var(--warn); } 100% { box-shadow: 0 0 0 2px transparent; } }
+
+/* the flight's numbers as tiles */
+dl.stats { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; margin: 10px 0; }
+.stat { padding: 7px 9px; border-radius: 8px; background: rgba(255, 255, 255, 0.05); min-width: 0; }
+.stat.wide { grid-column: 1 / -1; }
+.stat dt { font-size: 11px; color: var(--muted); }
+.stat dd { text-align: left; font-size: 15px; font-weight: 650; color: var(--text); margin-top: 1px; }
+.stat dd small { display: block; font-size: 11px; font-weight: 400; color: var(--muted); }
+
+/* problems and notes as callouts */
+.warn li { padding: 6px 8px 6px 10px; margin: 6px 0; border-left: 3px solid currentColor; border-radius: 6px;
+  background: rgba(255, 181, 71, 0.08); line-height: 1.35; }
+.warn li::before { content: none; }
+.warn li.bad { background: rgba(255, 107, 107, 0.1); }
+.warn:empty { display: none; }
+
+/* can I fly here: a coloured edge for the answer */
+.rules { border-left-width: 3px; }
+.rules.lvl-red { border-color: rgba(255, 107, 107, 0.35); border-left-color: var(--bad); background: rgba(255, 107, 107, 0.05); }
+.rules.lvl-amber { border-color: rgba(255, 181, 71, 0.3); border-left-color: var(--warn); background: rgba(255, 181, 71, 0.05); }
+.rules.lvl-clear { border-left-color: var(--flown); }
+.rules .warn li { background: none; border-left: 0; padding: 0; margin: 4px 0 0; }
+
+/* send to drone is not set up yet */
+.cta { display: block; width: 100%; margin: 8px 0 2px; padding: 9px 12px; text-align: left; font-weight: 650;
+  color: #ffd08a; background: rgba(255, 181, 71, 0.12); border: 1px solid rgba(255, 181, 71, 0.55); border-radius: 10px; }
+.cta:hover:not(:disabled) { background: rgba(255, 181, 71, 0.2); border-color: var(--warn); }
+.cta span { display: block; font-size: 11px; font-weight: 400; color: var(--muted); }
+.cta::after { content: "›"; float: right; margin-top: -24px; font-size: 22px; line-height: 1; }
+
+/* send to drone: three numbered steps */
+.substeps { list-style: none; counter-reset: sub; padding: 0; margin: 10px 0 4px; }
+.substeps > li { counter-increment: sub; position: relative; padding: 0 0 12px 30px; }
+.substeps > li::before { content: counter(sub); position: absolute; left: 0; top: 0; width: 20px; height: 20px;
+  border-radius: 99px; border: 1px solid rgba(63, 182, 255, 0.6); color: var(--accent);
+  display: grid; place-items: center; font-size: 11px; font-weight: 700; }
+.substeps > li:not(:last-child)::after { content: ""; position: absolute; left: 10px; top: 24px; bottom: 4px; width: 1px; background: var(--line); }
+.sublabel { display: block; margin-bottom: 6px; color: var(--text); font-size: 12.5px; font-weight: 600; }
+.substeps .rc-os { margin-top: 0; }
+.substeps #rc-id { font-family: ui-monospace, Consolas, monospace; font-size: 12px; margin-top: 0; }
+.substeps .rules-small .linkbtn { padding: 0; font-size: 12px; }
