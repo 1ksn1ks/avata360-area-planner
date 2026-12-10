@@ -267,7 +267,7 @@ function drawTiles() {
     }
   }
   if (!tiles) tiles = grid.tilesInBox(viewBox(), MAX_DRAWN);
-  $('zoom-hint').hidden = !!tiles;
+  $('zoom-hint').hidden = !!tiles || state.showGrid === false || currentMode() !== 'tiles';
   const feats = [];
   for (const t of tiles || []) {
     if (!grid.inLimit(t.center, g.limit)) continue;
@@ -389,6 +389,16 @@ map.on('load', () => {
     id: 'tiles-label', type: 'symbol', source: 'tile-labels', minzoom: 13,
     layout: { 'text-field': ['get', 'label'], 'text-font': ['Noto Sans Regular'], 'text-size': 11 },
     paint: { 'text-color': '#1d2a3a', 'text-halo-color': '#ffffff', 'text-halo-width': 1.2 },
+  });
+  // when the grid is hidden (My areas, or the grid button), the flown tiles stay as a faint trace
+  const FLOWN = ['==', ['get', 'status'], 1];
+  map.addLayer({
+    id: 'tiles-ghost-fill', type: 'fill', source: 'tiles', filter: FLOWN, layout: { visibility: 'none' },
+    paint: { 'fill-color': '#3ecf8e', 'fill-opacity': 0.1 },
+  });
+  map.addLayer({
+    id: 'tiles-ghost-line', type: 'line', source: 'tiles', filter: FLOWN, layout: { visibility: 'none' },
+    paint: { 'line-color': '#3ecf8e', 'line-width': 1.2, 'line-opacity': 0.55, 'line-dasharray': [3, 2] },
   });
   map.addLayer({
     id: 'limit-line', type: 'line', source: 'limit',
@@ -577,6 +587,8 @@ function setShowGrid(on) {
 function applyGridVisibility() {
   const on = state.showGrid !== false && currentMode() === 'tiles';
   for (const id of GRID_LAYERS) if (map.getLayer(id)) map.setLayoutProperty(id, 'visibility', on ? 'visible' : 'none');
+  for (const id of ['tiles-ghost-fill', 'tiles-ghost-line']) if (map.getLayer(id)) map.setLayoutProperty(id, 'visibility', on ? 'none' : 'visible');
+  if (!on) $('zoom-hint').hidden = true;
   if (startMarker) startMarker.getElement().style.display = on ? '' : 'none';
   $('g-show').checked = state.showGrid !== false;
   if (gridToggle.btn) {
