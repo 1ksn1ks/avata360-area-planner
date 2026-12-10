@@ -100,3 +100,15 @@ summary { cursor: pointer; color: var(--accent); font-size: 12px; }
 
 .common { margin-top: 10px; }
 button:disabled { opacity: 0.45; cursor: default; }
+
+.cover { margin: 10px 0 4px; }
+.cover-score { display: flex; align-items: baseline; gap: 8px; color: var(--muted); font-size: 12px; }
+.cover-score span:first-child { font-size: 26px; font-weight: 700; color: var(--text); font-variant-numeric: tabular-nums; }
+.cover-bar { display: flex; height: 8px; border-radius: 99px; overflow: hidden; background: rgba(255, 255, 255, 0.08); margin: 6px 0; }
+.cover-bar span { display: block; height: 100%; }
+.cover-legend { display: flex; gap: 12px; font-size: 12px; color: var(--muted); flex-wrap: wrap; }
+.cover-legend i { display: inline-block; width: 9px; height: 9px; border-radius: 2px; margin-right: 4px; vertical-align: -1px; }
+.cover-legend b { color: var(--text); font-weight: 600; margin-right: 3px; }
+.good { background: #3ecf8e; }
+.part { background: #ffc531; }
+.poor { background: #ff5c5c; }

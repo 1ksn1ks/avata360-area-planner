@@ -22,6 +22,8 @@ const defaults = () => ({
     mainRoads: STREET_DEFAULTS.mainRoads,
     serviceRoads: STREET_DEFAULTS.serviceRoads,
     pedestrian: STREET_DEFAULTS.pedestrian,
+    gardens: STREET_DEFAULTS.gardens,
+    gardenHeight: STREET_DEFAULTS.gardenHeight,
     terrain: true,
     takeoff: 'start', // 'start' | 'here'
     speed: 6,
@@ -222,7 +224,8 @@ function drawRoute() {
       type: 'Feature',
       properties: {
         kind: k === 0 ? 'start' : k === coords.length - 1 ? 'end' : 'wp',
-        alt: streets ? `${Math.round(currentRoute.waypoints[k].alt)} m` : '',
+        // height above the ground below, then the number DJI Fly shows (above take-off)
+        alt: streets ? `${Math.round(currentRoute.waypoints[k].agl)} m · DJI ${Math.round(currentRoute.waypoints[k].alt)}` : '',
       },
       geometry: { type: 'Point', coordinates: c },
     }));
@@ -230,8 +233,9 @@ function drawRoute() {
   src.setData({ type: 'FeatureCollection', features: feats });
 }
 
-// The houses street mode looked at: orange = lifted the route, white = known
-// height, grey = height unknown (counted as the typical house height).
+// The houses street mode looked at, coloured by how much of their walls the
+// 360 camera sees: green = all sides, yellow = partly, red = poorly. Orange
+// outline = the house lifted the route. Grey = outside the tile (not scored).
 function drawHouses() {
   const src = map.getSource('houses');
   if (!src) return;
@@ -239,12 +243,17 @@ function drawHouses() {
   if (currentRoute && currentRoute.pattern === 'streets' && currentData) {
     const t = grid && grid.tileById(state.selected);
     const raised = new Set(currentRoute.raised || []);
+    const frac = new Map((currentRoute.cover ? currentRoute.cover.perHouse : []).map((c) => [c.idx, c.frac]));
     currentData.buildings.forEach((b, i) => {
       const [lon, lat] = b.rings[0][0];
       if (t && (lat < t.south - 0.0005 || lat > t.north + 0.0005 || lon < t.west - 0.0007 || lon > t.east + 0.0007)) return;
       feats.push({
         type: 'Feature',
-        properties: { state: raised.has(i) ? 'raised' : b.known ? 'known' : 'unknown', h: b.known ? `${Math.round(b.height)} m` : '' },
+        properties: {
+          cover: !frac.has(i) ? 'out' : frac.get(i) >= 0.9 ? 'good' : frac.get(i) >= 0.6 ? 'part' : 'poor',
+          raised: raised.has(i),
+          h: b.known ? `${Math.round(b.height)} m` : '',
+        },
         geometry: { type: 'Polygon', coordinates: b.rings },
       });
     });
@@ -285,15 +294,15 @@ map.on('load', () => {
   map.addLayer({
     id: 'houses-fill', type: 'fill', source: 'houses', minzoom: 14,
     paint: {
-      'fill-color': ['match', ['get', 'state'], 'raised', '#ff8a3d', 'known', '#ffffff', '#8a94a3'],
-      'fill-opacity': ['match', ['get', 'state'], 'raised', 0.55, 0.18],
+      'fill-color': ['match', ['get', 'cover'], 'good', '#3ecf8e', 'part', '#ffc531', 'poor', '#ff5c5c', '#8a94a3'],
+      'fill-opacity': ['match', ['get', 'cover'], 'out', 0.12, 0.45],
     },
   });
   map.addLayer({
     id: 'houses-line', type: 'line', source: 'houses', minzoom: 14,
     paint: {
-      'line-color': ['match', ['get', 'state'], 'raised', '#ff6a00', 'known', '#ffffff', '#6b7585'],
-      'line-width': 1,
+      'line-color': ['case', ['get', 'raised'], '#ff6a00', ['match', ['get', 'cover'], 'good', '#3ecf8e', 'part', '#ffc531', 'poor', '#ff5c5c', '#6b7585']],
+      'line-width': ['case', ['get', 'raised'], 2, 1],
     },
   });
   map.addLayer({
@@ -306,7 +315,7 @@ map.on('load', () => {
     id: 'route-line', type: 'line', source: 'route',
     filter: ['all', ['==', ['get', 'kind'], 'line'], ['!=', ['get', 'leg'], 'transit']],
     layout: { 'line-join': 'round', 'line-cap': 'round' },
-    paint: { 'line-color': '#ffcc00', 'line-width': 3 },
+    paint: { 'line-color': ['match', ['get', 'leg'], 'garden', '#5ab0ff', '#ffcc00'], 'line-width': 3 },
   });
   map.addLayer({
     id: 'route-hop', type: 'line', source: 'route',
@@ -486,7 +495,7 @@ function streetOpts() {
   return {
     streetHeight: r.streetHeight, houseHeight: r.houseHeight, clearance: r.clearance,
     roofDistance: r.roofDistance, mainRoads: r.mainRoads, serviceRoads: r.serviceRoads,
-    pedestrian: r.pedestrian, speed: r.speed,
+    pedestrian: r.pedestrian, gardens: r.gardens, gardenHeight: r.gardenHeight, speed: r.speed,
     startNear: userLoc || (state.grid ? { lat: state.grid.lat, lon: state.grid.lon } : null),
     takeoff: here ? userLoc : 'start',
   };
@@ -525,7 +534,7 @@ async function refreshRoute() {
   drawRoute();
   renderTileInfo(t, 'Loading streets and houses…');
   try {
-    const data = await loadMapData(t);
+    const data = await loadMapData(t, 80); // margin: garden lines need the streets around the tile
     if (token !== routeToken) return;
     const opts = streetOpts();
     let ground = null;
@@ -557,6 +566,19 @@ async function refreshRoute() {
   renderTileInfo(t);
 }
 
+// The coverage score: how much of the house walls in the tile the 360 camera sees.
+function renderCover(r) {
+  const c = r && r.pattern === 'streets' && r.waypoints.length ? r.cover : null;
+  $('t-cover').hidden = !c || !c.houses;
+  if (!c || !c.houses) return;
+  $('t-cover-pct').textContent = `${Math.round(c.score * 100)}%`;
+  const bar = $('t-cover').querySelectorAll('.cover-bar span');
+  [c.good, c.part, c.poor].forEach((n, k) => { bar[k].style.width = `${(100 * n) / c.houses}%`; });
+  $('t-good').textContent = c.good;
+  $('t-part').textContent = c.part;
+  $('t-poor').textContent = c.poor;
+}
+
 function renderTileInfo(t, loading = null) {
   const r = currentRoute;
   const s = state.route;
@@ -569,6 +591,7 @@ function renderTileInfo(t, loading = null) {
   const canExport = !!(r && r.waypoints.length >= 2);
   $('t-kmz').disabled = !canExport;
   $('t-kml').disabled = !canExport;
+  renderCover(loading ? null : r);
   if (loading || !r) {
     $('t-stats').innerHTML = `<dt>${esc(loading || 'No route')}</dt><dd></dd>`;
     $('t-warn').innerHTML = routeNote && !loading ? `<li class="bad">${esc(routeNote)}</li>` : '';
@@ -589,9 +612,12 @@ function renderTileInfo(t, loading = null) {
     rows = [
       ['Tile', `${Math.round(t.widthM)} × ${Math.round(t.heightM)} m`],
       ['Streets flown', fmtM(r.streetM)],
+      ...(r.gardenM ? [['Garden lines', fmtM(r.gardenM)]] : []),
       ['Route length', fmtM(r.lengthM)],
       ['Waypoints', String(r.waypoints.length)],
-      ['Height', st.altMin === st.altMax ? `${st.altMin} m` : `${st.altMin}–${st.altMax} m`],
+      ['Above the ground', `${Math.round(st.aglMin)}–${Math.round(st.aglMax)} m`],
+      ['DJI Fly height', st.altMin === st.altMax ? `${st.altMin} m` : `${st.altMin}–${st.altMax} m`],
+      ...(r.cover && r.cover.roofs ? [['Roofs seen', `${r.cover.roofsSeen} of ${r.cover.roofs}`]] : []),
       ['Houses', `${st.buildings} (${st.knownHeights} with a known height)`],
       ['Lifted over', `${st.raisedBy} house${st.raisedBy === 1 ? '' : 's'}`],
       ['Ground', st.terrain ? `varies ${st.groundRange.toFixed(1)} m` : 'flat (assumed)'],
@@ -600,6 +626,9 @@ function renderTileInfo(t, loading = null) {
     ];
     if (st.buildings && st.knownHeights / st.buildings < 0.5) {
       warn.push(['', `Only ${st.knownHeights} of ${st.buildings} houses have a known height. The rest count as ${s.houseHeight} m. Look for taller buildings on the map before flying.`]);
+    }
+    if (r.cover && r.cover.poor) {
+      warn.push(['', `${r.cover.poor} house${r.cover.poor === 1 ? ' is' : 's are'} poorly seen (red). Usually backs of houses in a closed block, or tall houses hiding small ones.`]);
     }
     if (st.transits) warn.push(['', `${st.transits} straight hop${st.transits === 1 ? '' : 's'} (dashed) between streets that do not connect, over houses.`]);
     if (st.altMax > 120) warn.push(['bad', `Up to ${st.altMax} m above take-off: over the 120 m limit in the EU and most countries.`]);
@@ -688,6 +717,7 @@ const ROUTE_INPUTS = {
   'r-alt': 'altitude', 'r-spacing': 'spacing', 'r-speed': 'speed', 'r-margin': 'margin',
   'r-battery': 'battery', 'r-maxwp': 'maxWaypoints',
   's-height': 'streetHeight', 's-house': 'houseHeight', 's-clear': 'clearance', 's-roofdist': 'roofDistance',
+  's-garden-h': 'gardenHeight',
 };
 for (const [id, key] of Object.entries(ROUTE_INPUTS)) {
   $(id).value = state.route[key];
@@ -710,7 +740,7 @@ $('r-dir').addEventListener('change', () => {
   refreshRoute();
 });
 const ROUTE_CHECKS = {
-  'r-cross': 'crosshatch', 's-main': 'mainRoads', 's-service': 'serviceRoads', 's-ped': 'pedestrian', 's-terrain': 'terrain',
+  'r-cross': 'crosshatch', 's-main': 'mainRoads', 's-service': 'serviceRoads', 's-ped': 'pedestrian', 's-terrain': 'terrain', 's-gardens': 'gardens',
 };
 for (const [id, key] of Object.entries(ROUTE_CHECKS)) {
   $(id).checked = !!state.route[key];

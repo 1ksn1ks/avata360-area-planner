@@ -58,7 +58,9 @@
           <label>Typical house height (m)<input id="s-house" type="number" min="3" max="60" step="1" /></label>
           <label>Clearance over roofs (m)<input id="s-clear" type="number" min="1" max="30" step="1" /></label>
           <label>Roof check distance (m)<input id="s-roofdist" type="number" min="0" max="50" step="1" /></label>
+          <label>Garden line height (m)<input id="s-garden-h" type="number" min="10" max="120" step="1" /></label>
         </div>
+        <label class="check"><input id="s-gardens" type="checkbox" /> Garden lines: through the middle of each block, for the backs of the houses</label>
         <label class="check"><input id="s-main" type="checkbox" /> Main roads (primary, secondary, tertiary)</label>
         <label class="check"><input id="s-service" type="checkbox" /> Service roads (driveways, car parks)</label>
         <label class="check"><input id="s-ped" type="checkbox" /> Pedestrian streets and squares (often crowded)</label>
@@ -104,6 +106,15 @@
       <p class="hint">Or tap any tile on the map.</p>
       <div id="t-info" class="info" hidden>
         <div class="tile-title"><span id="t-label"></span><span id="t-status" class="pill"></span></div>
+        <div id="t-cover" class="cover" hidden>
+          <div class="cover-score"><span id="t-cover-pct"></span><span>of the house walls are seen</span></div>
+          <div class="cover-bar"><span class="good"></span><span class="part"></span><span class="poor"></span></div>
+          <div class="cover-legend">
+            <span><i class="good"></i><b id="t-good"></b>all sides</span>
+            <span><i class="part"></i><b id="t-part"></b>partly</span>
+            <span><i class="poor"></i><b id="t-poor"></b>poorly</span>
+          </div>
+        </div>
         <dl id="t-stats"></dl>
         <ul id="t-warn" class="warn"></ul>
         <div class="btns">

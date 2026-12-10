@@ -1,11 +1,14 @@
-// Street mode: fly down the middle of every street in a tile, once, with as
-// little doubling back as possible, at a set height above the street. The
+// Street mode: fly down the middle of every street in a tile and through the
+// middle of every block (garden lines), as one flight, with as
+// little doubling back as possible, at set heights above the ground. The
 // height goes up wherever a house near the route is taller than that.
 //
 // Pure: roads, buildings and ground elevation come in as plain data, so this
 // runs in Node tests. All geometry is done in local metres around the tile
 // centre (x east, y north), which is accurate for tiles up to a few km.
 import { M_PER_DEG, wrapLon } from './grid.js';
+import { gardenLines } from './gardens.js';
+import { coverage, COVER_DEFAULTS } from './coverage.js';
 
 export const STREET_DEFAULTS = {
   streetHeight: 15, // m above the street
@@ -15,6 +18,8 @@ export const STREET_DEFAULTS = {
   mainRoads: true, // primary / secondary / tertiary / trunk
   serviceRoads: false, // driveways, parking aisles
   pedestrian: false, // pedestrian streets and squares (often crowded)
+  gardens: true, // garden lines through the middle of the blocks (backs of houses)
+  gardenHeight: 30, // m above the ground over gardens and on hops (roofs, garden trees)
   speed: 6,
   turnSeconds: 3,
 };
@@ -311,9 +316,10 @@ function dijkstra(n, inc, edges, src) {
  * Order the street stretches into one flight: every street at least once,
  * repeats only where the network forces them (shortest extra distance,
  * greedy), components joined by straight hops.
- * Returns [{ pts: [[x,y],...], kind: 'street' | 'transit' }] in flying order.
+ * startNode (index into graph.pts) forces where the flight begins.
+ * Returns [{ pts: [[x,y],...], kind: 'street' | 'garden' | 'transit' }] in flying order.
  */
-export function orderStreets(graph, startXY) {
+export function orderStreets(graph, startXY, startNode = null) {
   if (!graph.edges.length) return [];
   // renumber: only junctions (edge ends) take part from here on
   const remap = new Map();
@@ -357,18 +363,26 @@ export function orderStreets(graph, startXY) {
     comps.push(c);
   }
 
-  // per component: pair up odd junctions along shortest paths (greedy), keep the
-  // farthest pair unpaired so the flight can start and end there
+  const first = startNode !== null && remap.has(startNode) ? remap.get(startNode) : -1;
+
+  // per component: pair up odd junctions along shortest paths (greedy). Normally
+  // the farthest pair stays unpaired, so the flight starts at one and ends at the
+  // other. The component holding a forced start node starts there instead:
+  // odd start -> the one odd junction left over is the end; even start -> pair
+  // everything and fly a loop back to the start.
   for (const c of comps) {
+    c.kind = edges[c.edges.values().next().value].kind || 'street';
     const deg = (u) => inc[u].reduce((s, ei) => s + (edges[ei].u === edges[ei].v ? 2 : 1), 0);
     const odd = c.nodes.filter((u) => deg(u) % 2 === 1);
+    const forced = first >= 0 && comp[first] === comps.indexOf(c);
     c.extra = [];
-    c.ends = null;
+    c.ends = forced ? [first] : null;
     if (!odd.length) continue;
+    const pool = forced ? odd.filter((u) => u !== first) : odd;
     const sp = new Map(odd.map((u) => [u, dijkstra(n, inc, edges, u)]));
     const pairs = [];
-    for (let i = 0; i < odd.length; i++) {
-      for (let j = i + 1; j < odd.length; j++) pairs.push([sp.get(odd[i]).d[odd[j]], odd[i], odd[j]]);
+    for (let i = 0; i < pool.length; i++) {
+      for (let j = i + 1; j < pool.length; j++) pairs.push([sp.get(pool[i]).d[pool[j]], pool[i], pool[j]]);
     }
     pairs.sort((a, b) => a[0] - b[0]);
     const matched = new Set();
@@ -379,9 +393,11 @@ export function orderStreets(graph, startXY) {
       matched.add(b);
       chosen.push([d, a, b]);
     }
-    chosen.sort((a, b) => b[0] - a[0]);
-    const [, ea, eb] = chosen.shift();
-    c.ends = [ea, eb];
+    if (!forced) {
+      chosen.sort((a, b) => b[0] - a[0]);
+      const [, ea, eb] = chosen.shift();
+      c.ends = [ea, eb];
+    }
     for (const [, a, b] of chosen) {
       const { via } = sp.get(a);
       for (let w = b; w !== a; ) {
@@ -434,16 +450,20 @@ export function orderStreets(graph, startXY) {
   }
 
   const legs = [];
-  let here = startXY || pts[comps[0].nodes[0]];
+  let here = first >= 0 ? pts[first] : startXY || pts[comps[0].nodes[0]];
   const left = new Set(comps.keys());
   while (left.size) {
     let best = null;
-    for (const ci of left) {
-      const c = comps[ci];
-      const cands = c.ends || c.nodes;
-      for (const u of cands) {
-        const d = dist(here, pts[u]);
-        if (!best || d < best.d) best = { d, ci, u };
+    if (!legs.length && first >= 0) {
+      best = { ci: comp[first], u: first };
+    } else {
+      for (const ci of left) {
+        const c = comps[ci];
+        const cands = c.ends || c.nodes;
+        for (const u of cands) {
+          const d = dist(here, pts[u]);
+          if (!best || d < best.d) best = { d, ci, u };
+        }
       }
     }
     left.delete(best.ci);
@@ -453,7 +473,7 @@ export function orderStreets(graph, startXY) {
     for (const line of lines) {
       for (const p of line) if (!run.length || dist(run[run.length - 1], p) > 0.01) run.push(p);
     }
-    legs.push({ kind: 'street', pts: simplify(run) });
+    legs.push({ kind: comps[best.ci].kind, pts: simplify(run) });
     here = pts[end];
   }
   return legs;
@@ -515,8 +535,8 @@ function polyDist(p, rings) {
  * the tallest house within roofDistance plus the clearance.
  * Returns { need, building } (building = index that set it, or -1).
  */
-export function heightNeeded(p, bidx, opts) {
-  let need = opts.streetHeight;
+export function heightNeeded(p, bidx, opts, base = opts.streetHeight) {
+  let need = base;
   let building = -1;
   for (const i of bidx.near(p)) {
     const b = bidx.list[i];
@@ -531,38 +551,130 @@ export function heightNeeded(p, bidx, opts) {
   return { need, building };
 }
 
+
+function clipPolyline(line, box) {
+  const out = [];
+  let cur = [];
+  for (let k = 1; k < line.length; k++) {
+    const c = clipSegment(line[k - 1], line[k], box);
+    if (!c) {
+      if (cur.length > 1) out.push(cur);
+      cur = [];
+      continue;
+    }
+    if (cur.length && dist(cur[cur.length - 1], c[0]) > 0.01) {
+      if (cur.length > 1) out.push(cur);
+      cur = [];
+    }
+    if (!cur.length) cur.push(c[0]);
+    cur.push(c[1]);
+  }
+  if (cur.length > 1) out.push(cur);
+  return out;
+}
+
+const lineLen = (pts) => pts.reduce((s, q, k) => (k ? s + dist(pts[k - 1], q) : 0), 0);
+
 /**
- * The whole street route for a tile.
+ * The whole route for a tile: every street (fronts of the houses) plus the
+ * garden lines through the middle of the blocks (backs and roofs), as ONE
+ * flight. A 360 camera sees every direction, but only the side of a house
+ * that faces it, so the route passes both sides of every row of houses.
  * @param data   { roads, buildings } in lon/lat (see osmdata.js)
  * @param opts   STREET_DEFAULTS overrides, plus:
- *               startNear {lat,lon}: where to begin (nearest street end)
+ *               startNear {lat,lon}: where to begin when no ground data
  *               takeoff 'start' | {lat,lon}: where the drone takes off.
  *                 Heights are relative to the ground there (DJI Fly mode).
+ *                 With 'start' and ground data, the flight starts at the
+ *                 lowest street point, so no height is below take-off.
  * @param ground (lat, lon) => metres above sea level, or null if unknown.
  *               Missing: flat ground is assumed.
  */
 export function planStreetRoute(tile, data, opts = {}, ground = null) {
   const p = { ...STREET_DEFAULTS, ...opts };
   const frame = localFrame(tile);
+  const box = frame.box;
+  const gAt = (q) => {
+    if (!ground) return null;
+    const ll = frame.toLL(q[0], q[1]);
+    const g = ground(ll.lat, ll.lon);
+    return Number.isFinite(g) ? g : null;
+  };
+
   const graph = buildStreetGraph(data.roads, frame, p);
-  const startXY = p.startNear ? frame.toXY(p.startNear.lon, p.startNear.lat) : null;
-  const legs = orderStreets(graph, startXY);
-  if (!legs.length) {
-    return { waypoints: [], legs: [], lengthM: 0, streetM: 0, approachM: 0, seconds: 0, stats: { streets: 0 } };
-  }
-  // only the houses that can matter: in the tile or within roofDistance of it
-  const all = data.buildings || [];
-  const reach = p.roofDistance + 5;
-  const nearIdx = [];
-  all.forEach((b, i) => {
-    const xy0 = b.rings[0].map(([lon, lat]) => frame.toXY(lon, lat));
-    const xs = xy0.map((q) => q[0]);
-    const ys = xy0.map((q) => q[1]);
-    if (Math.max(...xs) < frame.box.x0 - reach || Math.min(...xs) > frame.box.x1 + reach) return;
-    if (Math.max(...ys) < frame.box.y0 - reach || Math.min(...ys) > frame.box.y1 + reach) return;
-    nearIdx.push(i);
+  for (const e of graph.edges) e.kind = 'street';
+  const streetNodes = [...new Set(graph.edges.flatMap((e) => [e.u, e.v]))];
+
+  // every house in local metres, with its box
+  const houses = (data.buildings || []).map((b) => {
+    const rings = b.rings.map((r) => r.map(([lon, lat]) => frame.toXY(lon, lat)));
+    const xs = rings[0].map((q) => q[0]);
+    const ys = rings[0].map((q) => q[1]);
+    return { rings, known: b.known && b.height > 0, height: b.known && b.height > 0 ? b.height : p.houseHeight, x0: Math.min(...xs), x1: Math.max(...xs), y0: Math.min(...ys), y1: Math.max(...ys) };
   });
-  const bidx = indexBuildings(nearIdx.map((i) => all[i]), frame, p);
+  const overlaps = (h, b, m) => !(h.x1 < b.x0 - m || h.x0 > b.x1 + m || h.y1 < b.y0 - m || h.y0 > b.y1 + m);
+
+  // garden lines through the middle of each block, cut at the tile edge
+  let gardenLinesCount = 0;
+  if (p.gardens && graph.edges.length) {
+    const M = 60;
+    const area = { x0: box.x0 - M, x1: box.x1 + M, y0: box.y0 - M, y1: box.y1 + M };
+    const segs = [];
+    for (const r of data.roads) {
+      if (!roadIncluded(r.props || {}, p)) continue;
+      const xy = r.coords.map(([lon, lat]) => frame.toXY(lon, lat));
+      for (let k = 1; k < xy.length; k++) {
+        const c = clipSegment(xy[k - 1], xy[k], area);
+        if (c) segs.push(c);
+      }
+    }
+    const nodeAt = new Map();
+    const node = (q) => {
+      const key = `${q[0].toFixed(1)},${q[1].toFixed(1)}`;
+      if (!nodeAt.has(key)) {
+        nodeAt.set(key, graph.pts.length);
+        graph.pts.push(q);
+      }
+      return nodeAt.get(key);
+    };
+    for (const line of gardenLines(segs, houses.filter((h) => overlaps(h, area, 0)), area)) {
+      for (const piece of clipPolyline(line, box)) {
+        const len = lineLen(piece);
+        if (len < 15) continue;
+        graph.edges.push({ u: node(piece[0]), v: node(piece[piece.length - 1]), line: piece, len, kind: 'garden' });
+        gardenLinesCount++;
+      }
+    }
+  }
+
+  // where the flight starts: the lowest street point (no heights below
+  // take-off on a hill), else the street point nearest startNear
+  const startXY = p.startNear ? frame.toXY(p.startNear.lon, p.startNear.lat) : null;
+  let startNode = null;
+  if (ground && (!p.takeoff || p.takeoff === 'start')) {
+    let low = Infinity;
+    for (const v of streetNodes) {
+      const g = gAt(graph.pts[v]);
+      if (g !== null && g < low) {
+        low = g;
+        startNode = v;
+      }
+    }
+  }
+  if (startNode === null && startXY && streetNodes.length) {
+    startNode = streetNodes.reduce((a, b) => (dist(graph.pts[b], startXY) < dist(graph.pts[a], startXY) ? b : a));
+  }
+  const legs = orderStreets(graph, startXY, startNode);
+  if (!legs.length) {
+    return { waypoints: [], legKinds: [], lengthM: 0, streetM: 0, gardenM: 0, approachM: 0, seconds: 0, raised: [], cover: null, stats: { streets: 0 } };
+  }
+
+  // only the houses that can lift the route: in the tile or within roofDistance of it
+  const nearIdx = [];
+  houses.forEach((h, i) => {
+    if (overlaps(h, box, p.roofDistance + 5)) nearIdx.push(i);
+  });
+  const bidx = indexBuildings(nearIdx.map((i) => data.buildings[i]), frame, p);
 
   // flatten legs into one point list, remembering which leg each segment is
   const xy = [];
@@ -575,12 +687,6 @@ export function planStreetRoute(tile, data, opts = {}, ground = null) {
     });
   }
 
-  const gAt = (q) => {
-    if (!ground) return 0;
-    const ll = frame.toLL(q[0], q[1]);
-    const g = ground(ll.lat, ll.lon);
-    return Number.isFinite(g) ? g : null;
-  };
   let takeoffXY;
   let takeoffLL;
   if (p.takeoff && p.takeoff !== 'start') {
@@ -590,19 +696,20 @@ export function planStreetRoute(tile, data, opts = {}, ground = null) {
     takeoffXY = xy[0];
     takeoffLL = frame.toLL(xy[0][0], xy[0][1]);
   }
-  const g0 = ground ? gAt(takeoffXY) : 0;
-  const terrain = ground && g0 !== null;
+  const g0 = ground ? gAt(takeoffXY) : null;
+  const terrain = !!ground && g0 !== null;
   const groundAt = (q) => {
     if (!terrain) return 0;
     const g = gAt(q);
     return g === null ? g0 : g;
   };
+  const rel = (q) => (terrain ? groundAt(q) - g0 : 0); // ground here vs take-off
 
   // Samples every SAMPLE metres along the path. Every path corner is a sample
   // and must become a waypoint (DJI flies straight lines between waypoints).
   const S = []; // { q, d (metres along), corner, kind (of the segment ending here) }
   let along = 0;
-  S.push({ q: xy[0], d: 0, corner: true, kind: null });
+  S.push({ q: xy[0], d: 0, corner: true, kind: segKind[0] });
   for (let k = 1; k < xy.length; k++) {
     const a = xy[k - 1];
     const b = xy[k];
@@ -614,24 +721,27 @@ export function planStreetRoute(tile, data, opts = {}, ground = null) {
     along += L;
   }
 
+  // street segments fly at the street height; garden lines and hops between
+  // parts fly over yards, at the garden height (above roofs and garden trees)
+  const base = (kind) => (kind === 'street' ? p.streetHeight : Math.max(p.gardenHeight, p.streetHeight));
   const raisedBy = new Set();
   let gMin = Infinity;
   let gMax = -Infinity;
   const byHouse = [];
   const need = S.map((s) => {
-    const h = heightNeeded(s.q, bidx, p);
+    const h = heightNeeded(s.q, bidx, p, base(s.kind));
     if (h.building >= 0) raisedBy.add(nearIdx[h.building]);
     byHouse.push(h.building >= 0);
     const g = groundAt(s.q);
     gMin = Math.min(gMin, g);
     gMax = Math.max(gMax, g);
-    return g - (terrain ? g0 : 0) + h.need;
+    return rel(s.q) + h.need;
   });
-  // A step up (a tall house) can start anywhere between two samples: a
-  // waypoint takes the highest need of its neighbours too, so the climb is
-  // done by the last sample before the step.
+  // A step up (a tall house, a garden line) can start anywhere between two
+  // samples: a waypoint takes the highest need of its neighbours too, so the
+  // climb is done by the last sample before the step.
   const lift = need.map((v, i) => Math.max(v, need[i - 1] ?? v, need[i + 1] ?? v));
-  const hard = byHouse.map((b, i) => b || !!byHouse[i - 1] || !!byHouse[i + 1]);
+  const hard = byHouse.map((b, i) => b || !!byHouse[i - 1] || !!byHouse[i + 1] || S[i].kind !== S[i + 1]?.kind || S[i].kind !== S[i - 1]?.kind);
 
   // Fewest waypoints whose straight lines stay at or above every sample's
   // need and at most ALT_SLACK above it (no needless climbing). Next to a
@@ -665,37 +775,83 @@ export function planStreetRoute(tile, data, opts = {}, ground = null) {
   const alts = chosen.map((k) => Math.ceil(lift[k] * 10 - 1e-9) / 10);
   const wxy = chosen.map((k) => S[k].q);
   const kinds = chosen.slice(1).map((k) => S[k].kind);
-  const waypoints = wxy.map((q, k) => ({ ...frame.toLL(q[0], q[1]), alt: alts[k] }));
+  const waypoints = wxy.map((q, k) => ({
+    ...frame.toLL(q[0], q[1]),
+    alt: alts[k], // above the take-off spot (what DJI Fly uses)
+    agl: Math.round((alts[k] - rel(q)) * 10) / 10, // above the ground under the drone
+  }));
   let lengthM = 0;
   let streetM = 0;
+  let gardenM = 0;
   for (let k = 1; k < wxy.length; k++) {
     const flat = dist(wxy[k - 1], wxy[k]);
     lengthM += Math.hypot(flat, alts[k] - alts[k - 1]);
     if (kinds[k - 1] === 'street') streetM += flat;
+    if (kinds[k - 1] === 'garden') gardenM += flat;
   }
   const approachM = dist(takeoffXY, wxy[0]) + dist(wxy[wxy.length - 1], takeoffXY) + 2 * Math.max(alts[0], 0);
   const seconds = (lengthM + approachM) / p.speed + waypoints.length * p.turnSeconds;
-  segKind.length = 0;
-  segKind.push(...kinds);
+
+  // what the 360 camera sees: every house in the tile, judged against
+  // positions every 5 m along the flight (houses around the tile can block views)
+  let cover = null;
+  if (p.coverage !== false) {
+    const views = [];
+    for (let k = 1; k < wxy.length; k++) {
+      const L = dist(wxy[k - 1], wxy[k]);
+      const n = Math.max(1, Math.round(L / COVER_DEFAULTS.step));
+      for (let s = k === 1 ? 0 : 1; s <= n; s++) {
+        const q = [wxy[k - 1][0] + ((wxy[k][0] - wxy[k - 1][0]) * s) / n, wxy[k - 1][1] + ((wxy[k][1] - wxy[k - 1][1]) * s) / n];
+        const alt = alts[k - 1] + ((alts[k] - alts[k - 1]) * s) / n;
+        views.push({ x: q[0], y: q[1], h: alt - rel(q) });
+      }
+    }
+    const pool = [];
+    houses.forEach((h, idx) => {
+      if (!overlaps(h, box, COVER_DEFAULTS.maxDist)) return;
+      const r = h.rings[0];
+      const c = r.reduce((s, q) => [s[0] + q[0] / r.length, s[1] + q[1] / r.length], [0, 0]);
+      const inTile = c[0] >= box.x0 && c[0] < box.x1 && c[1] >= box.y0 && c[1] < box.y1;
+      pool.push({ idx, rings: h.rings, height: h.height, inTile });
+    });
+    const res = coverage(pool, views);
+    const per = [];
+    let good = 0;
+    let part = 0;
+    let poor = 0;
+    res.perHouse.forEach((c, k) => {
+      if (!c) return;
+      per.push({ idx: pool[k].idx, frac: c.frac, roof: c.roof });
+      if (c.frac >= 0.9) good++;
+      else if (c.frac >= 0.6) part++;
+      else poor++;
+    });
+    cover = { score: res.wallM ? res.seenM / res.wallM : 1, houses: per.length, good, part, poor, roofs: res.roofs, roofsSeen: res.roofsSeen, perHouse: per };
+  }
 
   const known = bidx.list.filter((b) => b.known).length;
   return {
     waypoints,
-    legKinds: segKind,
+    legKinds: kinds,
     lengthM,
     streetM,
+    gardenM,
     approachM,
     seconds,
     takeoff: takeoffLL,
     raised: [...raisedBy], // indexes into data.buildings that lifted the route
+    cover,
     stats: {
-      streets: graph.edges.length,
-      transits: segKind.filter((k) => k === 'transit').length,
+      streets: graph.edges.filter((e) => e.kind === 'street').length,
+      gardenLines: gardenLinesCount,
+      transits: kinds.filter((k) => k === 'transit').length,
       buildings: bidx.list.length,
       knownHeights: known,
       raisedBy: raisedBy.size,
       altMin: Math.min(...alts),
       altMax: Math.max(...alts),
+      aglMin: Math.min(...waypoints.map((w) => w.agl)),
+      aglMax: Math.max(...waypoints.map((w) => w.agl)),
       terrain,
       groundRange: terrain ? gMax - gMin : 0,
     },

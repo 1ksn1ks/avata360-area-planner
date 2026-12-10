@@ -37,8 +37,16 @@ npm run build    # static site in dist/
 
 ## Street route (default)
 
-Flies down the middle of every street in the tile at a set **height above the street**
-(default 15 m), so the 360 camera sees the house fronts on both sides and the roofs.
+One flight per tile does everything: the 360 camera records all around at once, so the route
+only has to pass close to every side of every house.
+
+- **Street lines** fly down the middle of every street at a set **height above the street**
+  (default 15 m): the house fronts on both sides.
+- **Garden lines** (blue on the map) fly down the middle of each block, between the back
+  gardens, at the **garden line height** (default 30 m): the backs of both rows of houses and
+  their roofs. They are found from the street map alone: the ridge halfway between two
+  streets, only where it is at least 10 m from any street and near houses (no lines over
+  fields or parks). They are cut at the tile edge, like the streets.
 
 - **Streets** come from the same map tiles the globe draws (OpenMapTiles, OpenStreetMap data,
   zoom 14). Residential streets are always included. Main roads, service roads (driveways, car
@@ -50,15 +58,27 @@ Flies down the middle of every street in the tile at a set **height above the st
 - **Houses**: every building outline within the roof check distance (default 10 m) of the
   route lifts it to that house's roof plus the clearance (default 3 m). Most houses have no
   height in OpenStreetMap: around Zagreb 1–31% do, depending on the area. Those count as the
-  **typical house height** (default 10 m). On the map, orange houses lifted the route, white
-  ones have a known height, and grey ones are unknown.
+  **typical house height** (default 10 m). Houses that lifted the route have an orange outline.
 - **Ground**: with "Follow the ground", heights come from the free AWS Terrain Tiles, which are
   good to a few metres. The route then keeps the street height above the street, measured from
-  the **take-off spot**: either the green start point, or where you are now when planning on
-  site. The drone must take off there. Away from houses the line may sag up to 1.5 m under the
+  the **take-off spot**. That is either the green start point, which is put at the lowest street
+  point in the tile so no height is below take-off, or where you are now when planning on site.
+  The drone must take off there. Waypoint labels show both numbers, e.g. "15 m · DJI 32": 15 m
+  above the ground there, 32 m in DJI Fly (above take-off). Away from houses the line may sag up to 1.5 m under the
   target, so small ground bumps don't each add a waypoint. Next to houses the rule is strict.
 - Waypoints come only where the route turns, climbs or descends. A 250 m tile in Zagreb is
-  about 40–65 waypoints and 8 minutes at 6 m/s.
+  about 30–85 waypoints and 6–11 minutes at 6 m/s.
+- **Coverage check**: after planning, every house in the tile is scored on what the camera
+  sees along the route. A spot on a wall counts as seen when at least 3 camera positions 5 m
+  apart are in front of it, within 50 m, at most 70° off straight-on, and not hidden behind
+  another house. Walls shared with the house next door don't count. A roof counts when the
+  route passes at least 20° above it. The panel shows the % of wall seen; houses are green (90%
+  or more), yellow (60–90%) or red (less). Red houses at the tile edge usually face a street
+  in the next tile and get covered when that tile is flown.
+
+Measured on four 250 m tiles in Zagreb (walls seen, streets only → with garden lines): hillside
+houses 56% → 85%, west Zagreb 76% → 84%, Trnje blocks 48% → 70%, Zelenjak 48% → 68%. Flights
+get about 1.5–2.4 times longer.
 
 Not in the map data: trees, wires, lamp posts, cranes. Look along the streets before flying.
 For Zagreb, the city's ZG3D open data (data.zagreb.hr) has measured heights for every building.
