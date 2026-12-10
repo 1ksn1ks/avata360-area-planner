@@ -1,0 +1,121 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <title>Avata Tiles</title>
+  <link rel="stylesheet" href="/src/style.css" />
+</head>
+<body>
+  <div id="map"></div>
+
+  <aside id="panel" class="panel">
+    <header class="panel-head">
+      <h1>AVATA TILES</h1>
+      <p class="sub">Split the globe into tiles, fly one tile per battery.</p>
+    </header>
+
+    <section class="card" id="sec-grid">
+      <h2>GRID</h2>
+      <label class="row">Start point
+        <span class="pair">
+          <input id="g-lat" type="number" step="0.000001" placeholder="lat" />
+          <input id="g-lon" type="number" step="0.000001" placeholder="lon" />
+        </span>
+      </label>
+      <div class="btns">
+        <button id="g-pick" type="button">Pick on map</button>
+        <button id="g-here" type="button">My location</button>
+      </div>
+      <label class="row">Start point is
+        <select id="g-anchor">
+          <option value="center">centre of the first tile</option>
+          <option value="corner">south-west corner of the first tile</option>
+        </select>
+      </label>
+      <label class="row">Tile size (m)
+        <input id="g-size" type="number" min="20" step="10" value="200" />
+      </label>
+      <label class="row">Area limit (± m, 0 = whole globe)
+        <input id="g-limit" type="number" min="0" step="100" value="0" />
+      </label>
+      <button id="g-apply" class="primary" type="button">Make grid</button>
+      <p id="g-note" class="note"></p>
+    </section>
+
+    <section class="card" id="sec-route">
+      <h2>ROUTE</h2>
+      <div class="grid2">
+        <label>Altitude (m)<input id="r-alt" type="number" min="5" max="500" step="1" /></label>
+        <label>Line spacing (m)<input id="r-spacing" type="number" min="2" step="1" /></label>
+        <label>Speed (m/s)<input id="r-speed" type="number" min="1" max="15" step="0.5" /></label>
+        <label>Edge overlap (m)<input id="r-margin" type="number" min="0" step="1" /></label>
+        <label>Battery budget (min)<input id="r-battery" type="number" min="1" step="1" /></label>
+        <label>Max waypoints<input id="r-maxwp" type="number" min="2" step="1" /></label>
+      </div>
+      <label class="row">Lines
+        <select id="r-dir">
+          <option value="auto">along the longer side</option>
+          <option value="ew">east – west</option>
+          <option value="ns">north – south</option>
+        </select>
+      </label>
+      <label class="check"><input id="r-cross" type="checkbox" /> Crosshatch (second pass at 90°)</label>
+      <p class="hint">Altitude is above the take-off point, not above the ground under the drone. On a hill, take off from the high side or add height.</p>
+    </section>
+
+    <section class="card" id="sec-tile">
+      <h2>TILE</h2>
+      <button id="t-next" class="primary big" type="button">Next tile</button>
+      <p class="hint">Or tap any tile on the map.</p>
+      <div id="t-info" class="info" hidden>
+        <div class="tile-title"><span id="t-label"></span><span id="t-status" class="pill"></span></div>
+        <dl id="t-stats"></dl>
+        <ul id="t-warn" class="warn"></ul>
+        <div class="btns">
+          <button id="t-kmz" class="primary" type="button">Download KMZ</button>
+          <button id="t-kml" type="button">KML preview</button>
+        </div>
+        <div class="btns">
+          <button id="t-done" type="button">Mark flown</button>
+        </div>
+      </div>
+      <p id="t-progress" class="note"></p>
+    </section>
+
+    <section class="card" id="sec-template">
+      <h2>DJI FLY TEMPLATE</h2>
+      <p class="hint">DJI Fly only flies missions it made itself. Make a 2-waypoint mission on the
+        controller, copy its <code>.kmz</code> here once. The app then writes each tile's route into
+        that file, and you copy it back over the original.</p>
+      <input id="tpl-file" type="file" accept=".kmz,application/vnd.google-earth.kmz,application/zip" />
+      <div id="tpl-info" class="info" hidden></div>
+      <button id="tpl-clear" type="button" hidden>Remove template</button>
+      <details>
+        <summary>How to swap the mission on the controller</summary>
+        <ol class="steps">
+          <li>In DJI Fly, make a waypoint mission with 2 points anywhere and save it. No actions.</li>
+          <li>Connect the controller to the PC by USB. Open
+            <code>Android/data/dji.go.v5/files/waypoint/</code>. The newest folder is your mission,
+            with <code>&lt;same-name&gt;.kmz</code> inside.</li>
+          <li>Copy that <code>.kmz</code> here (Load template above).</li>
+          <li>Pick a tile, Download KMZ. It keeps the same file name.</li>
+          <li>Copy it back into the same folder, replacing the old one. Restart DJI Fly and open the mission.</li>
+          <li>Check the route on the controller map before you press Go.</li>
+        </ol>
+      </details>
+    </section>
+
+    <footer class="panel-foot">
+      <button id="io-export" type="button">Save progress</button>
+      <label class="filebtn">Load progress<input id="io-import" type="file" accept=".json" /></label>
+    </footer>
+  </aside>
+  <button id="panel-toggle" class="panel-toggle" aria-expanded="true" aria-controls="panel">Map</button>
+
+  <div id="zoom-hint" class="zoom-hint" hidden>Zoom in to see the tiles</div>
+  <div id="toast" class="toast" role="status" aria-live="polite"></div>
+
+  <script type="module" src="/src/main.js"></script>
+</body>
+</html>

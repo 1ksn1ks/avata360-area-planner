@@ -1,0 +1,209 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { unzipSync, zipSync, strToU8, strFromU8 } from 'fflate';
+import { makeGrid, nextTile, distanceM, inSquare, M_PER_DEG } from '../src/grid.js';
+import { planRoute } from '../src/route.js';
+import { kmzFromTemplate, inspectTemplate, genericKmz, rewriteWpml } from '../src/wpml.js';
+
+const ZG = { lat: 45.7845, lon: 15.9531 }; // a point near Zagreb
+
+test('start point is the centre of tile 0_0', () => {
+  const g = makeGrid({ ...ZG, size: 200 });
+  const t = g.tile(0, 0);
+  assert.ok(Math.abs(t.center.lat - ZG.lat) < 1e-9);
+  assert.ok(Math.abs(t.center.lon - ZG.lon) < 1e-9);
+  assert.equal(g.tileAt(ZG.lat, ZG.lon).id, '0_0');
+});
+
+test('corner anchor makes the start point the SW corner', () => {
+  const g = makeGrid({ ...ZG, size: 200, anchor: 'corner' });
+  const t = g.tile(0, 0);
+  assert.ok(Math.abs(t.south - ZG.lat) < 1e-9);
+  assert.ok(Math.abs(t.west - ZG.lon) < 1e-9);
+});
+
+test('tiles are size tall and at least size wide, at most one tile per row wider', () => {
+  for (const lat of [0, 30, 45.78, 60, 80]) {
+    const g = makeGrid({ lat, lon: 10, size: 250 });
+    const t = g.tile(3, 7);
+    assert.ok(Math.abs(t.heightM - 250) < 1e-6);
+    assert.ok(t.widthM >= 250 - 1e-6, `width ${t.widthM} at ${lat}`);
+    const r = g.row(3);
+    assert.ok(t.widthM * r.n - 250 * r.n <= 250 + 1e-6);
+  }
+});
+
+test('rows close around the globe: last column ends where column 0 starts', () => {
+  const g = makeGrid({ ...ZG, size: 500 });
+  const r = g.row(5);
+  const first = g.tile(5, 0);
+  const last = g.tile(5, r.n - 1);
+  const gap = ((last.east - first.west) % 360 + 360) % 360;
+  assert.ok(gap < 1e-9 || Math.abs(gap - 360) < 1e-9);
+  assert.equal(g.tile(5, r.n).id, first.id); // wraps
+  assert.equal(g.tile(5, -1).id, last.id);
+});
+
+test('tileAt finds the tile that contains the point, everywhere', () => {
+  const g = makeGrid({ ...ZG, size: 300 });
+  for (let k = 0; k < 2000; k++) {
+    const lat = -80 + Math.random() * 160;
+    const lon = -180 + Math.random() * 360;
+    const t = g.tileAt(lat, lon);
+    assert.ok(t, `no tile at ${lat},${lon}`);
+    assert.ok(lat >= t.south - 1e-9 && lat < t.north + 1e-9);
+    const off = ((lon - t.west) % 360 + 360) % 360;
+    assert.ok(off < t.east - t.west + 1e-9, `lon ${lon} not in ${t.west}..${t.east}`);
+  }
+});
+
+test('tilesInBox covers the box, crosses the antimeridian, and refuses huge views', () => {
+  const g = makeGrid({ ...ZG, size: 1000 });
+  const box = { south: -0.02, north: 0.02, west: 179.98, east: -179.98 };
+  const tiles = g.tilesInBox(box);
+  assert.ok(tiles.length > 0);
+  for (const [lat, lon] of [[0, 179.99], [0, -179.99], [0.015, 180]]) {
+    const id = g.tileAt(lat, lon).id;
+    assert.ok(tiles.some((t) => t.id === id), `missing tile at ${lat},${lon}`);
+  }
+  assert.equal(g.tilesInBox({ south: -60, north: 60, west: -180, east: 180 }, 4000), null);
+});
+
+test('nextTile grows outward from the start and skips flown tiles', () => {
+  const g = makeGrid({ ...ZG, size: 200 });
+  const done = new Set();
+  const order = [];
+  for (let k = 0; k < 9; k++) {
+    const t = nextTile(g, done);
+    order.push(t);
+    done.add(t.id);
+  }
+  assert.equal(order[0].id, '0_0');
+  // the first 9 are the 3x3 block around the start (brick rows may shift a column)
+  for (const t of order) assert.ok(distanceM(ZG, t.center) < 200 * 1.6, t.id);
+  assert.equal(new Set(order.map((t) => t.id)).size, 9);
+});
+
+test('nextTile honours the square limit, then runs out', () => {
+  const g = makeGrid({ ...ZG, size: 200 });
+  const done = new Set();
+  let t;
+  let count = 0;
+  while ((t = nextTile(g, done, 450))) {
+    assert.ok(inSquare(ZG, t.center, 450), t.id);
+    done.add(t.id);
+    count++;
+    assert.ok(count < 100);
+  }
+  // centres at 0, ±200, ±400 m each way: 5 rows of about 5 tiles
+  assert.ok(count >= 20 && count <= 30, `count ${count}`);
+});
+
+test('route covers the tile plus margin with the requested spacing', () => {
+  const g = makeGrid({ ...ZG, size: 200 });
+  const t = g.tile(0, 0);
+  const r = planRoute(t, { spacing: 40, margin: 10, direction: 'ew', altitude: 50 });
+  // 220 m across at 40 m -> 7 lines -> 14 waypoints
+  assert.equal(r.waypoints.length, 14);
+  const lats = r.waypoints.map((w) => w.lat);
+  assert.ok(Math.abs((Math.max(...lats) - Math.min(...lats)) * M_PER_DEG - 220) < 0.01);
+  assert.ok(r.waypoints.every((w) => w.alt === 50));
+  // serpentine: consecutive pairs share a latitude
+  for (let k = 0; k < r.waypoints.length; k += 2) assert.equal(r.waypoints[k].lat, r.waypoints[k + 1].lat);
+  assert.ok(r.lengthM > 7 * 220 && r.lengthM < 7 * 230 + 6 * 40);
+});
+
+test('route starts at the corner nearest the take-off spot; crosshatch adds a second pass', () => {
+  const g = makeGrid({ ...ZG, size: 200 });
+  const t = g.tile(0, 0);
+  const ne = { lat: t.north + 0.001, lon: t.east + 0.001 };
+  const r = planRoute(t, { startNear: ne, direction: 'ew' });
+  const first = r.waypoints[0];
+  assert.ok(first.lat > t.center.lat && first.lon > t.center.lon);
+  const x = planRoute(t, { startNear: ne, direction: 'ew', crosshatch: true });
+  assert.ok(x.waypoints.length > r.waypoints.length);
+  assert.ok(x.approachM > 0);
+});
+
+// A KMZ shaped like the ones DJI Fly writes (2 waypoints, one with an action).
+function fakeDjiFlyKmz() {
+  const pm = (k, lon, lat) => `
+      <Placemark>
+        <Point>
+          <coordinates>
+            ${lon},${lat}
+          </coordinates>
+        </Point>
+        <wpml:index>${k}</wpml:index>
+        <wpml:ellipsoidHeight>30</wpml:ellipsoidHeight>
+        <wpml:height>30</wpml:height>
+        <wpml:waypointSpeed>5</wpml:waypointSpeed>
+        <wpml:waypointHeadingParam><wpml:waypointHeadingMode>followWayline</wpml:waypointHeadingMode></wpml:waypointHeadingParam>
+        <wpml:actionGroup><wpml:actionGroupId>0</wpml:actionGroupId><wpml:action><wpml:actionActuatorFunc>takePhoto</wpml:actionActuatorFunc></wpml:action></wpml:actionGroup>
+      </Placemark>`;
+  const doc = (marks) => `<?xml version="1.0" encoding="UTF-8"?>
+<kml xmlns="http://www.opengis.net/kml/2.2" xmlns:wpml="http://www.dji.com/wpmz/1.0.6">
+  <Document>
+    <wpml:updateTime>1</wpml:updateTime>
+    <wpml:missionConfig>
+      <wpml:finishAction>goHome</wpml:finishAction>
+      <wpml:droneInfo><wpml:droneEnumValue>999</wpml:droneEnumValue><wpml:droneSubEnumValue>0</wpml:droneSubEnumValue></wpml:droneInfo>
+    </wpml:missionConfig>
+    <Folder>
+      <wpml:waylineCoordinateSysParam><wpml:heightMode>relativeToStartPoint</wpml:heightMode></wpml:waylineCoordinateSysParam>
+      <wpml:autoFlightSpeed>5</wpml:autoFlightSpeed>
+      <wpml:globalHeight>30</wpml:globalHeight>${marks}
+    </Folder>
+  </Document>
+</kml>
+`;
+  const marks = pm(0, 15.95, 45.78) + pm(1, 15.951, 45.781);
+  return zipSync({
+    'wpmz/template.kml': strToU8(doc(marks)),
+    'wpmz/waylines.wpml': strToU8(doc(marks)),
+    'wpmz/res/cover.jpg': new Uint8Array([1, 2, 3]),
+  });
+}
+
+test('template KMZ is rewritten with our waypoints and keeps everything else', () => {
+  const tpl = fakeDjiFlyKmz();
+  const info = inspectTemplate(tpl);
+  assert.equal(info.droneEnumValue, '999');
+  assert.equal(info.waypointCount, 2);
+
+  const g = makeGrid({ ...ZG, size: 200 });
+  const route = planRoute(g.tile(0, 0), { altitude: 70, speed: 9 });
+  const out = unzipSync(kmzFromTemplate(tpl, route, 9));
+  assert.deepEqual(Object.keys(out).sort(), ['wpmz/res/cover.jpg', 'wpmz/template.kml', 'wpmz/waylines.wpml']);
+  assert.deepEqual([...out['wpmz/res/cover.jpg']], [1, 2, 3]);
+  for (const name of ['wpmz/template.kml', 'wpmz/waylines.wpml']) {
+    const xml = strFromU8(out[name]);
+    assert.equal((xml.match(/<Placemark>/g) || []).length, route.waypoints.length);
+    assert.ok(!xml.includes('actionGroup'), 'actions stripped');
+    assert.ok(xml.includes('<wpml:droneEnumValue>999</wpml:droneEnumValue>'));
+    assert.ok(xml.includes('<wpml:globalHeight>70</wpml:globalHeight>'));
+    assert.ok(xml.includes('<wpml:autoFlightSpeed>9</wpml:autoFlightSpeed>'));
+    const idx = [...xml.matchAll(/<wpml:index>(\d+)<\/wpml:index>/g)].map((m) => Number(m[1]));
+    assert.deepEqual(idx, route.waypoints.map((_, k) => k));
+    const first = /<coordinates>([\s\S]*?)<\/coordinates>/.exec(xml)[1].trim().split(',').map(Number);
+    assert.ok(Math.abs(first[0] - route.waypoints[0].lon) < 1e-7);
+    assert.ok(Math.abs(first[1] - route.waypoints[0].lat) < 1e-7);
+    assert.ok(/<wpml:height>70<\/wpml:height>/.test(xml));
+    assert.ok(!/<wpml:height>30<\/wpml:height>/.test(xml));
+  }
+});
+
+test('rewrite refuses a template with no waypoints', () => {
+  assert.throws(() => rewriteWpml('<kml><Document></Document></kml>', { waypoints: [] }, 5), /no waypoints/);
+});
+
+test('generic KMZ has both files and one placemark per waypoint', () => {
+  const g = makeGrid({ ...ZG, size: 150 });
+  const route = planRoute(g.tile(2, 3), {});
+  const out = unzipSync(genericKmz(route, 8, { enumValue: '' }));
+  for (const name of ['wpmz/template.kml', 'wpmz/waylines.wpml']) {
+    const xml = strFromU8(out[name]);
+    assert.equal((xml.match(/<Placemark>/g) || []).length, route.waypoints.length);
+    assert.ok(!xml.includes('droneInfo'));
+  }
+});
