@@ -145,3 +145,9 @@ button:disabled { opacity: 0.45; cursor: default; }
   .panel { width: clamp(380px, 27vw, 500px); padding: 16px; }
   .panel-head h1 { font-size: 20px; }
 }
+
+.chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+.chips:empty { display: none; }
+.chip { padding: 5px 10px; border-radius: 99px; font-size: 12px; }
+.chip.selected { border-color: #b47cff; background: rgba(180, 124, 255, 0.22); }
+.chip.flown { color: #3ecf8e; }

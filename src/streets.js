@@ -7,6 +7,7 @@
 // runs in Node tests. All geometry is done in local metres around the tile
 // centre (x east, y north), which is accurate for tiles up to a few km.
 import { M_PER_DEG, wrapLon, tileFrame } from './grid.js';
+import { clipSegment } from './geom.js';
 import { gardenLines } from './gardens.js';
 import { coverage, COVER_DEFAULTS } from './coverage.js';
 
@@ -52,29 +53,7 @@ const SAMPLE = 2.5; // m between height checks along the route
 // local metres for the tile (turned with it when the grid is turned)
 export const localFrame = tileFrame;
 
-// Liang–Barsky: the part of segment a-b inside the box, or null.
-export function clipSegment(a, b, box) {
-  let t0 = 0;
-  let t1 = 1;
-  const dx = b[0] - a[0];
-  const dy = b[1] - a[1];
-  const checks = [[-dx, a[0] - box.x0], [dx, box.x1 - a[0]], [-dy, a[1] - box.y0], [dy, box.y1 - a[1]]];
-  for (const [p, q] of checks) {
-    if (p === 0) {
-      if (q < 0) return null;
-      continue;
-    }
-    const r = q / p;
-    if (p < 0) {
-      if (r > t1) return null;
-      if (r > t0) t0 = r;
-    } else {
-      if (r < t0) return null;
-      if (r < t1) t1 = r;
-    }
-  }
-  return [[a[0] + t0 * dx, a[1] + t0 * dy], [a[0] + t1 * dx, a[1] + t1 * dy]];
-}
+export { clipSegment } from './geom.js';
 
 const dist = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1]);
 
@@ -215,9 +194,13 @@ export function buildStreetGraph(roads, frame, opts) {
     if (!roadIncluded(r.props || {}, opts)) continue;
     const xy = r.coords.map(([lon, lat]) => frame.toXY(lon, lat));
     for (let k = 1; k < xy.length; k++) {
-      const c = clipSegment(xy[k - 1], xy[k], frame.box);
-      if (!c || dist(c[0], c[1]) < 0.01) continue;
-      segs.push({ a: c[0], b: c[1], aEnd: k === 1, bEnd: k === xy.length - 1, cuts: [] });
+      for (const c of frame.clip(xy[k - 1], xy[k])) {
+        if (dist(c[0], c[1]) < 0.01) continue;
+        // a cut end (at the tile edge) is not the road's real end
+        const aEnd = k === 1 && dist(c[0], xy[0]) < 0.01;
+        const bEnd = k === xy.length - 1 && dist(c[1], xy[k]) < 0.01;
+        segs.push({ a: c[0], b: c[1], aEnd, bEnd, cuts: [] });
+      }
     }
   }
   nodeSegments(segs);
@@ -575,22 +558,23 @@ export function heightNeeded(p, bidx, opts, base = opts.streetHeight) {
 }
 
 
-function clipPolyline(line, box) {
+// the parts of a polyline inside the tile's shape
+function clipPolyline(line, frame) {
   const out = [];
   let cur = [];
   for (let k = 1; k < line.length; k++) {
-    const c = clipSegment(line[k - 1], line[k], box);
-    if (!c) {
+    for (const c of frame.clip(line[k - 1], line[k])) {
+      if (cur.length && dist(cur[cur.length - 1], c[0]) > 0.01) {
+        if (cur.length > 1) out.push(cur);
+        cur = [];
+      }
+      if (!cur.length) cur.push(c[0]);
+      cur.push(c[1]);
+    }
+    if (cur.length && dist(cur[cur.length - 1], line[k]) > 0.01) {
       if (cur.length > 1) out.push(cur);
       cur = [];
-      continue;
     }
-    if (cur.length && dist(cur[cur.length - 1], c[0]) > 0.01) {
-      if (cur.length > 1) out.push(cur);
-      cur = [];
-    }
-    if (!cur.length) cur.push(c[0]);
-    cur.push(c[1]);
   }
   if (cur.length > 1) out.push(cur);
   return out;
@@ -696,7 +680,7 @@ function planOnce(tile, data, p, ground, skip) {
       return nodeAt.get(key);
     };
     for (const line of gardenLines(segs, houses.filter((h) => overlaps(h, area, 0)), area)) {
-      for (const piece of clipPolyline(line, box)) {
+      for (const piece of clipPolyline(line, frame)) {
         const len = lineLen(piece);
         if (len < 15) continue;
         gardenPieces.push(len);
@@ -873,7 +857,7 @@ function planOnce(tile, data, p, ground, skip) {
       if (!overlaps(h, box, COVER_DEFAULTS.maxDist)) return;
       const r = h.rings[0];
       const c = r.reduce((s, q) => [s[0] + q[0] / r.length, s[1] + q[1] / r.length], [0, 0]);
-      const inTile = c[0] >= box.x0 && c[0] < box.x1 && c[1] >= box.y0 && c[1] < box.y1;
+      const inTile = frame.inside(c);
       pool.push({ idx, rings: h.rings, height: h.height, inTile });
     });
     const res = coverage(pool, views);

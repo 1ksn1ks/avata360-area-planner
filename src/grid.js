@@ -20,6 +20,7 @@ export const MAX_LAT = 84; // no tiles past this: columns collapse near the pole
 export const TURNED_MAX = 100000; // m: how far a turned grid reaches from its start point
 
 const toRad = (d) => (d * Math.PI) / 180;
+import { clipSegment, clipSegmentToRing, pointInRing, ringBox, ringArea } from './geom.js';
 
 export function wrapLon(lon) {
   let x = ((lon + 180) % 360 + 360) % 360 - 180;
@@ -240,6 +241,35 @@ function makeTurnedGrid(cfg, size, anchor, rotation) {
  * box. For a turned tile x runs along its rows and y up its columns.
  */
 export function tileFrame(tile) {
+  return withShape(baseFrame(tile), tile);
+}
+
+// every frame can clip a segment to the tile and tell what is inside it
+function withShape(f, tile) {
+  if (tile.area) {
+    const ring = tile.area.ring;
+    return { ...f, ring, clip: (a, b) => clipSegmentToRing(a, b, ring), inside: (q) => pointInRing(q, ring) };
+  }
+  const b = f.box;
+  return {
+    ...f,
+    clip: (a, c) => {
+      const s = clipSegment(a, c, b);
+      return s ? [s] : [];
+    },
+    inside: (q) => q[0] >= b.x0 && q[0] < b.x1 && q[1] >= b.y0 && q[1] < b.y1,
+  };
+}
+
+function baseFrame(tile) {
+  if (tile.area) {
+    const { lat0, lon0, k, ring } = tile.area;
+    return {
+      toXY: (lon, lat) => [wrapLon(lon - lon0) * k, (lat - lat0) * M_PER_DEG],
+      toLL: (x, y) => ({ lat: lat0 + y / M_PER_DEG, lon: wrapLon(lon0 + x / k) }),
+      box: ringBox(ring),
+    };
+  }
   if (tile.plane) {
     const { lat0, lon0, k, c, s, cu, cv, half } = tile.plane;
     return {
@@ -329,4 +359,44 @@ export function nextTile(grid, done, limitM = 0, from = null) {
     if (best) return best;
     if (r >= max) return null;
   }
+}
+
+/** Flat local metres around a drawn area (its first point is the origin). */
+export function areaPlane(ringLL) {
+  const lat0 = ringLL.reduce((sum, q) => sum + q[1], 0) / ringLL.length;
+  const lon0 = ringLL[0][0];
+  const k = M_PER_DEG * Math.cos(toRad(lat0));
+  return {
+    lat0,
+    lon0,
+    k,
+    toXY: (lon, lat) => [wrapLon(lon - lon0) * k, (lat - lat0) * M_PER_DEG],
+    toLL: (x, y) => ({ lat: lat0 + y / M_PER_DEG, lon: lon0 + x / k }),
+  };
+}
+
+/**
+ * A drawn area (or one piece of it) as a tile the route planners take:
+ * its shape is a ring in the area's flat metres.
+ */
+export function areaTile(plane, ring, id, label) {
+  const ll = ring.map(([x, y]) => plane.toLL(x, y));
+  const lats = ll.map((p) => p.lat);
+  const lons = ll.map((p) => p.lon);
+  const b = ringBox(ring);
+  const c = plane.toLL((b.x0 + b.x1) / 2, (b.y0 + b.y1) / 2);
+  return {
+    id,
+    label,
+    south: Math.min(...lats),
+    north: Math.max(...lats),
+    west: Math.min(...lons),
+    east: Math.max(...lons),
+    center: { lat: c.lat, lon: wrapLon(c.lon) },
+    widthM: b.x1 - b.x0,
+    heightM: b.y1 - b.y0,
+    areaM2: Math.abs(ringArea(ring)),
+    corners: ll.map((p) => [p.lon, p.lat]),
+    area: { lat0: plane.lat0, lon0: plane.lon0, k: plane.k, ring },
+  };
 }

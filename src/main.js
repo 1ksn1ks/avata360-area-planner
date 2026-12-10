@@ -1,5 +1,7 @@
 import { createGlobe } from './globe.js';
-import { makeGrid, nextTile, distanceM, wrapLon, M_PER_DEG, foldRotation, boxAround } from './grid.js';
+import { makeGrid, nextTile, distanceM, wrapLon, M_PER_DEG, foldRotation, boxAround, areaPlane } from './grid.js';
+import { planArea } from './area.js';
+import { ringSelfCrosses, ringArea, pointInRing } from './geom.js';
 import { planRoute, ROUTE_DEFAULTS, fitGridSize } from './route.js';
 import { planStreetRoute, STREET_DEFAULTS, streetRotation } from './streets.js';
 import { loadMapData } from './osmdata.js';
@@ -31,7 +33,8 @@ const defaults = () => ({
     maxWaypoints: 200,
   },
   done: {}, // gridKey -> [tile ids]
-  selected: null,
+  area: null, // a drawn area: { ring: [[lon, lat], ...], flights, done: [flight numbers] }
+  selected: null, // a grid tile id, or 'area:N' for flight N of the drawn area
   view: null,
   template: null, // { name, b64 }
 });
@@ -96,6 +99,7 @@ function renderSummaries() {
     ? `Grid ${r.altitude} m · ${r.spacing} m apart · ${r.speed} m/s · ${r.battery} min`
     : `Streets ${r.streetHeight} m${r.gardens ? ` + gardens ${r.gardenHeight} m` : ''} · ${r.speed} m/s · ${r.battery} min`);
   sum('sec-template', state.template ? state.template.name : 'none loaded');
+  sum('sec-area', !state.area ? 'none' : areaPlan && areaPlan.ok ? `${fmtHa(areaPlan.areaM2)} · ${areaPlan.pieces.length === 1 ? '1 flight' : `${areaPlan.pieces.length} flights`}` : fmtHa(state.area.areaM2 || 0));
 }
 
 // rotation 0 keeps the old key, so progress saved before rotation existed still matches
@@ -105,6 +109,21 @@ let userLoc = null;
 let currentRoute = null;
 let currentData = null; // street mode: { roads, buildings } for the selected tile
 let routeNote = null; // street mode: why there is no route / ground problems
+
+const isAreaId = (id) => typeof id === 'string' && id.startsWith('area:');
+const areaNum = (id) => Number(String(id).slice(5));
+
+/** The selected tile: a grid tile, or one flight of the drawn area. */
+function selectedTile() {
+  if (!state.selected) return null;
+  if (isAreaId(state.selected)) return areaPlan && areaPlan.ok ? areaPlan.pieces[areaNum(state.selected) - 1] || null : null;
+  return grid ? grid.tileById(state.selected) : null;
+}
+
+function isFlown(id) {
+  if (isAreaId(id)) return !!state.area && state.area.done.includes(areaNum(id));
+  return doneSet().has(id);
+}
 
 function doneSet() {
   return new Set(grid ? state.done[gridKey(state.grid)] || [] : []);
@@ -291,7 +310,7 @@ function drawHouses() {
   if (!src) return;
   const feats = [];
   if (currentRoute && currentRoute.pattern === 'streets' && currentData) {
-    const t = grid && grid.tileById(state.selected);
+    const t = selectedTile();
     const raised = new Set(currentRoute.raised || []);
     const frac = new Map((currentRoute.cover ? currentRoute.cover.perHouse : []).map((c) => [c.idx, c.frac]));
     currentData.buildings.forEach((b, i) => {
@@ -340,6 +359,41 @@ map.on('load', () => {
   map.addLayer({
     id: 'limit-line', type: 'line', source: 'limit',
     paint: { 'line-color': '#ff3b7f', 'line-width': 2, 'line-dasharray': [3, 2] },
+  });
+  map.addSource('area', { type: 'geojson', data: { type: 'FeatureCollection', features: [] } });
+  map.addSource('area-labels', { type: 'geojson', data: { type: 'FeatureCollection', features: [] } });
+  map.addSource('draft', { type: 'geojson', data: { type: 'FeatureCollection', features: [] } });
+  map.addLayer({
+    id: 'area-fill', type: 'fill', source: 'area',
+    paint: {
+      'fill-color': ['case', ['get', 'flown'], '#3ecf8e', '#b47cff'],
+      'fill-opacity': ['case', ['get', 'selected'], 0.2, 0.08],
+    },
+  });
+  map.addLayer({
+    id: 'area-line', type: 'line', source: 'area',
+    paint: { 'line-color': ['case', ['get', 'flown'], '#3ecf8e', '#b47cff'], 'line-width': ['case', ['get', 'selected'], 3, 1.5] },
+  });
+  map.addLayer({
+    id: 'area-label', type: 'symbol', source: 'area-labels', minzoom: 12,
+    layout: { 'text-field': ['get', 'label'], 'text-font': ['Noto Sans Regular'], 'text-size': 12 },
+    paint: { 'text-color': '#4a1d8a', 'text-halo-color': '#ffffff', 'text-halo-width': 1.4 },
+  });
+  map.addLayer({
+    id: 'draft-fill', type: 'fill', source: 'draft', filter: ['==', ['geometry-type'], 'Polygon'],
+    paint: { 'fill-color': '#b47cff', 'fill-opacity': 0.12 },
+  });
+  map.addLayer({
+    id: 'draft-line', type: 'line', source: 'draft', filter: ['==', ['geometry-type'], 'LineString'],
+    paint: { 'line-color': '#b47cff', 'line-width': 2.5, 'line-dasharray': [2, 1.5] },
+  });
+  map.addLayer({
+    id: 'draft-points', type: 'circle', source: 'draft', filter: ['==', ['geometry-type'], 'Point'],
+    paint: {
+      'circle-radius': ['case', ['get', 'first'], 8, 5],
+      'circle-color': ['case', ['get', 'first'], '#ffffff', '#b47cff'],
+      'circle-stroke-color': '#4a1d8a', 'circle-stroke-width': 2,
+    },
   });
   map.addLayer({
     id: 'houses-fill', type: 'fill', source: 'houses', minzoom: 14,
@@ -390,6 +444,8 @@ map.on('load', () => {
     paint: { 'text-color': '#000', 'text-halo-color': '#ffcc00', 'text-halo-width': 1.5 },
   });
   drawTiles();
+  drawArea();
+  drawDraft();
   drawRoute();
   drawHouses();
 });
@@ -408,6 +464,13 @@ map.on('click', (e) => {
     $('g-lon').value = wrapLon(e.lngLat.lng).toFixed(7);
     toast('Start point set. Press Make grid.');
     return;
+  }
+  if (drawing) return addDraftPoint(e);
+  // a flight of the drawn area wins over the grid tile under it
+  if (areaPlan && areaPlan.ok) {
+    const q = areaPlan.plane.toXY(e.lngLat.lng, e.lngLat.lat);
+    const n = areaPlan.pieces.findIndex((p) => pointInRing(q, p.area.ring));
+    if (n >= 0) return selectTile(`area:${n + 1}`, false);
   }
   if (!grid) return;
   const t = grid.tileAt(e.lngLat.lat, e.lngLat.lng);
@@ -499,7 +562,7 @@ function applyGrid(cfg, { quiet = false } = {}) {
   const before = state.grid ? gridKey(state.grid) : null;
   state.grid = { lat: cfg.lat, lon: cfg.lon, size: grid.cfg.size, anchor: grid.cfg.anchor, rotation: grid.cfg.rotation, limit: Math.max(0, Number(cfg.limit) || 0) };
   // a tile id means a different place in a different grid
-  if (state.selected && (!grid.tileById(state.selected) || (before && before !== gridKey(state.grid)))) state.selected = null;
+  if (state.selected && !isAreaId(state.selected) && (!grid.tileById(state.selected) || (before && before !== gridKey(state.grid)))) state.selected = null;
   save();
   placeStartMarker();
   gridNote();
@@ -620,7 +683,7 @@ function regrid(cfg, { live = false } = {}) {
   }
   const before = state.grid ? gridKey(state.grid) : null;
   state.grid = { ...state.grid, lat: cfg.lat, lon: cfg.lon, rotation: grid.cfg.rotation };
-  if (before !== gridKey(state.grid)) state.selected = null;
+  if (before !== gridKey(state.grid) && !isAreaId(state.selected)) state.selected = null;
   drawTiles();
   clearTimeout(liveTimer);
   liveTimer = setTimeout(() => {
@@ -709,8 +772,10 @@ function selectTile(id, fit = true) {
   state.selected = id;
   save();
   drawTiles();
+  drawArea();
+  renderAreaCard();
   refreshRoute();
-  const t = grid && grid.tileById(id);
+  const t = selectedTile();
   if (t && fit) fitTile(t);
 }
 
@@ -748,8 +813,9 @@ function streetOpts() {
 let routeToken = 0;
 async function refreshRoute() {
   const token = ++routeToken;
-  const t = grid && state.selected ? grid.tileById(state.selected) : null;
   routeNote = null;
+  if (isAreaId(state.selected)) return refreshAreaRoute(token);
+  const t = grid && state.selected ? grid.tileById(state.selected) : null;
   if (!t) {
     currentRoute = null;
     currentData = null;
@@ -826,9 +892,9 @@ function renderCover(r) {
 function renderTileInfo(t, loading = null) {
   const r = currentRoute;
   const s = state.route;
-  const flown = doneSet().has(t.id);
+  const flown = isFlown(t.id);
   $('t-info').hidden = false;
-  $('t-label').textContent = `Tile ${t.label}`;
+  $('t-label').textContent = t.area ? t.label : `Tile ${t.label}`;
   $('t-status').textContent = flown ? 'flown' : 'not flown';
   $('t-status').className = 'pill' + (flown ? ' flown' : '');
   $('t-done').textContent = flown ? 'Mark not flown' : 'Mark flown';
@@ -854,7 +920,7 @@ function renderTileInfo(t, loading = null) {
       return;
     }
     rows = [
-      ['Tile', `${Math.round(t.widthM)} × ${Math.round(t.heightM)} m`],
+      tileRow(t),
       ['Streets flown', fmtM(r.streetM)],
       ...(r.gardenM ? [['Garden lines', fmtM(r.gardenM)]] : []),
       ['Route length', fmtM(r.lengthM)],
@@ -887,7 +953,7 @@ function renderTileInfo(t, loading = null) {
     warn.push(['', 'Trees, wires, lamp posts and cranes are not in the map data. Look along the streets before flying.']);
   } else {
     rows = [
-      ['Tile', `${Math.round(t.widthM)} × ${Math.round(t.heightM)} m`],
+      tileRow(t),
       ['Centre', `${t.center.lat.toFixed(6)}, ${t.center.lon.toFixed(6)}`],
       ['Lines', `${r.dir === 'ew' ? 'east–west' : 'north–south'}${s.crosshatch ? ' + crosshatch' : ''}`],
       ['Waypoints', String(r.waypoints.length)],
@@ -923,6 +989,19 @@ $('t-next').addEventListener('click', () => {
 });
 
 $('t-done').addEventListener('click', () => {
+  if (isAreaId(state.selected)) {
+    if (!state.area) return;
+    const n = areaNum(state.selected);
+    const done = new Set(state.area.done);
+    if (done.has(n)) done.delete(n);
+    else done.add(n);
+    state.area.done = [...done].sort((a, b) => a - b);
+    save();
+    drawArea();
+    renderAreaCard();
+    refreshRoute();
+    return;
+  }
   if (!grid || !state.selected) return;
   const key = gridKey(state.grid);
   const set = doneSet();
@@ -937,7 +1016,7 @@ $('t-done').addEventListener('click', () => {
 
 $('t-kmz').addEventListener('click', () => {
   if (!currentRoute) return;
-  const t = grid.tileById(state.selected);
+  const t = selectedTile();
   try {
     if (state.template) {
       const bytes = kmzFromTemplate(b64ToBytes(state.template.b64), currentRoute, state.route.speed);
@@ -955,8 +1034,302 @@ $('t-kmz').addEventListener('click', () => {
 
 $('t-kml').addEventListener('click', () => {
   if (!currentRoute) return;
-  const t = grid.tileById(state.selected);
+  const t = selectedTile();
   download(`tile_${t.label.replace(/\s+/g, '_')}.kml`, routeKml(t, currentRoute), 'application/vnd.google-earth.kml+xml');
+});
+
+// ---------- drawn area ----------
+// Tap points on the map until the loop closes; the area is then planned as
+// one flight, or cut into as few flights as fit the battery (area.js).
+const fmtHa = (m2) => (m2 >= 1e6 ? `${(m2 / 1e6).toFixed(2)} km²` : `${(m2 / 1e4).toFixed(1)} ha`);
+const tileRow = (t) => (t.area ? ['Area', `${fmtHa(t.areaM2)}`] : ['Tile', `${Math.round(t.widthM)} × ${Math.round(t.heightM)} m`]);
+
+let drawing = null; // { pts: [[lon, lat], ...], cursor }
+let areaPlan = null; // { key, ok, pieces, routes, data, areaM2, fits, note, error }
+let areaJob = null; // { key, promise } while planning
+
+function areaKey() {
+  if (!state.area) return null;
+  const here = state.route.takeoff === 'here' && userLoc;
+  return JSON.stringify([state.area.ring, state.route, templateFliesThrough(), here ? userLoc : null]);
+}
+
+async function computeArea(key) {
+  const ring = state.area.ring;
+  const lats = ring.map((q) => q[1]);
+  const lons = ring.map((q) => q[0]);
+  const box = { south: Math.min(...lats), north: Math.max(...lats), west: Math.min(...lons), east: Math.max(...lons) };
+  const budget = 0.95 * state.route.battery * 60; // a little kept for reaching the start
+  try {
+    if (state.route.pattern === 'grid') {
+      const opts = routeOpts();
+      const found = planArea(ring, (t) => ({ ...planRoute(t, opts), pattern: 'grid' }), budget);
+      return { ...found, key, ok: true, data: null, note: null };
+    }
+    const data = await loadMapData(box, 80);
+    const opts = streetOpts();
+    let ground = null;
+    let note = null;
+    if (state.route.terrain) {
+      try {
+        const pad = 0.0006;
+        ground = await loadGround({ south: box.south - pad, north: box.north + pad, west: box.west - pad, east: box.east + pad }, opts.takeoff !== 'start' ? [opts.takeoff] : []);
+      } catch (err) {
+        note = `Ground heights failed (${err.message}). Flat ground assumed.`;
+      }
+    }
+    // find the split fast (whole garden lines, no coverage check), then plan the chosen flights fully
+    const found = planArea(ring, (t) => planStreetRoute(t, data, { ...opts, budgetSeconds: 0, coverage: false }, ground), budget);
+    const routes = found.pieces.map((t) => ({ ...planStreetRoute(t, data, opts, ground), pattern: 'streets' }));
+    return { ...found, routes, key, ok: true, data, note };
+  } catch (err) {
+    return { key, ok: false, error: err.message, pieces: [], routes: [] };
+  }
+}
+
+/** The plan for the drawn area under the current settings (planned once, then kept). */
+async function ensureAreaPlan() {
+  const key = areaKey();
+  if (!key) {
+    areaPlan = null;
+    return null;
+  }
+  if (areaPlan && areaPlan.key === key) return areaPlan;
+  if (!areaJob || areaJob.key !== key) {
+    areaJob = { key, promise: computeArea(key) };
+    renderAreaCard('Planning the area…');
+  }
+  const job = areaJob;
+  const res = await job.promise;
+  if (areaJob === job) areaJob = null;
+  if (areaKey() !== key) return ensureAreaPlan(); // the settings changed meanwhile
+  if (!areaPlan || areaPlan.key !== key) {
+    areaPlan = res;
+    if (res.ok) {
+      state.area.areaM2 = res.areaM2;
+      // a different number of flights: the old flown marks no longer match
+      if (state.area.flights !== res.pieces.length) {
+        state.area.flights = res.pieces.length;
+        state.area.done = [];
+      }
+      save();
+    }
+    drawArea();
+    renderAreaCard();
+  }
+  return areaPlan;
+}
+
+async function refreshAreaRoute(token) {
+  const placeholder = { id: state.selected, label: 'Area', area: true };
+  if (!state.area) {
+    state.selected = null;
+    return refreshRoute();
+  }
+  currentRoute = null;
+  drawRoute();
+  renderTileInfo(placeholder, state.route.pattern === 'grid' ? 'Planning the area…' : 'Loading streets and houses, planning the area…');
+  const plan = await ensureAreaPlan();
+  if (token !== routeToken) return;
+  if (!plan || !plan.ok) {
+    currentRoute = null;
+    currentData = null;
+    routeNote = plan ? plan.error : null;
+    drawRoute();
+    drawHouses();
+    renderTileInfo(placeholder);
+    return;
+  }
+  const n = Math.min(Math.max(1, areaNum(state.selected)), plan.pieces.length);
+  if (`area:${n}` !== state.selected) {
+    state.selected = `area:${n}`;
+    save();
+  }
+  const t = plan.pieces[n - 1];
+  currentRoute = plan.routes[n - 1];
+  currentData = plan.data;
+  routeNote = plan.note;
+  if (!plan.fits && plan.pieces.length) routeNote = `Even split into ${plan.pieces.length} flights, some take longer than the battery. Draw a smaller area, or raise the speed.`;
+  drawRoute();
+  drawHouses();
+  drawArea();
+  renderTileInfo(t);
+}
+
+function drawArea() {
+  const src = map.getSource('area');
+  if (!src) return;
+  const feats = [];
+  const labels = [];
+  if (state.area) {
+    if (areaPlan && areaPlan.ok && areaPlan.pieces.length) {
+      const many = areaPlan.pieces.length > 1;
+      areaPlan.pieces.forEach((t, i) => {
+        const id = `area:${i + 1}`;
+        const props = { selected: state.selected === id, flown: isFlown(id) };
+        feats.push({ type: 'Feature', properties: props, geometry: { type: 'Polygon', coordinates: [[...t.corners, t.corners[0]]] } });
+        labels.push({ type: 'Feature', properties: { label: many ? `Flight ${i + 1}` : 'Area' }, geometry: { type: 'Point', coordinates: [t.center.lon, t.center.lat] } });
+      });
+    } else {
+      const ring = state.area.ring;
+      feats.push({ type: 'Feature', properties: { selected: false, flown: false }, geometry: { type: 'Polygon', coordinates: [[...ring, ring[0]]] } });
+    }
+  }
+  src.setData({ type: 'FeatureCollection', features: feats });
+  map.getSource('area-labels').setData({ type: 'FeatureCollection', features: labels });
+}
+
+function drawDraft() {
+  const src = map.getSource('draft');
+  if (!src) return;
+  const feats = [];
+  if (drawing) {
+    const pts = drawing.pts;
+    const line = drawing.cursor ? [...pts, drawing.cursor] : pts;
+    if (pts.length >= 3) feats.push({ type: 'Feature', properties: {}, geometry: { type: 'Polygon', coordinates: [[...line, pts[0]]] } });
+    if (line.length >= 2) feats.push({ type: 'Feature', properties: {}, geometry: { type: 'LineString', coordinates: line } });
+    pts.forEach((p, i) => feats.push({ type: 'Feature', properties: { first: i === 0 && pts.length >= 3 }, geometry: { type: 'Point', coordinates: p } }));
+  }
+  src.setData({ type: 'FeatureCollection', features: feats });
+}
+
+function renderAreaCard(busy = null) {
+  const a = state.area;
+  const d = !!drawing;
+  $('a-draw').hidden = d;
+  $('a-draw').textContent = a ? 'Draw a new area' : 'Draw area';
+  for (const id of ['a-undo', 'a-finish', 'a-cancel']) $(id).hidden = !d;
+  $('a-undo').disabled = !d || !drawing.pts.length;
+  $('a-finish').disabled = !d || drawing.pts.length < 3;
+  $('a-clear').hidden = d || !a;
+  let note = '';
+  if (d) {
+    const n = drawing.pts.length;
+    note = n < 3 ? `Tap the map to add points (${n} so far, at least 3).` : `${n} points. Keep tapping, or tap the first point (white) or Close shape to finish.`;
+  } else if (busy) note = busy;
+  else if (a && areaPlan && areaPlan.key === areaKey()) {
+    if (!areaPlan.ok) note = areaPlan.error;
+    else {
+      const k = areaPlan.pieces.length;
+      note = `${fmtHa(areaPlan.areaM2)}: ${k === 1 ? 'one flight' : `${k} flights`} of up to ${state.route.battery} min (${state.route.pattern === 'grid' ? 'grid lines' : 'streets and garden lines'}).${k > 1 ? ' Tap a flight to see its route.' : ''}`;
+    }
+  } else if (a) note = 'Open a flight to plan the area with the current settings.';
+  $('a-note').textContent = note;
+  const chips = $('a-flights');
+  chips.innerHTML = '';
+  if (!d && a && areaPlan && areaPlan.ok && areaPlan.key === areaKey()) {
+    areaPlan.routes.forEach((r, i) => {
+      const id = `area:${i + 1}`;
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'chip' + (state.selected === id ? ' selected' : '') + (isFlown(id) ? ' flown' : '');
+      b.textContent = `${areaPlan.routes.length === 1 ? 'Flight' : `Flight ${i + 1}`} · ${Math.round(r.seconds / 60)} min${isFlown(id) ? ' ✓' : ''}`;
+      b.addEventListener('click', () => selectTile(id));
+      chips.appendChild(b);
+    });
+  } else if (!d && a && !busy) {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'chip';
+    b.textContent = 'Plan the flights';
+    b.addEventListener('click', () => selectTile('area:1', false));
+    chips.appendChild(b);
+  }
+  renderSummaries();
+}
+
+function startDrawing() {
+  setPicking(false);
+  drawing = { pts: [], cursor: null };
+  map.doubleClickZoom.disable();
+  document.body.classList.add('picking');
+  drawDraft();
+  renderAreaCard();
+}
+
+function stopDrawing() {
+  drawing = null;
+  map.doubleClickZoom.enable();
+  document.body.classList.remove('picking');
+  drawDraft();
+  renderAreaCard();
+}
+
+function addDraftPoint(e) {
+  const pts = drawing.pts;
+  if (pts.length >= 3) {
+    const first = map.project(pts[0]);
+    if (Math.hypot(first.x - e.point.x, first.y - e.point.y) < 16) return finishDrawing();
+  }
+  let lon = e.lngLat.lng;
+  if (pts.length) {
+    // keep the outline continuous across the antimeridian
+    while (lon - pts[pts.length - 1][0] > 180) lon -= 360;
+    while (lon - pts[pts.length - 1][0] < -180) lon += 360;
+  }
+  pts.push([lon, e.lngLat.lat]);
+  drawDraft();
+  renderAreaCard();
+}
+
+function finishDrawing() {
+  if (!drawing || drawing.pts.length < 3) return toast('An area needs at least 3 points.', true);
+  const ring = drawing.pts.slice();
+  const plane = areaPlane(ring);
+  const xy = ring.map(([lon, lat]) => plane.toXY(lon, lat));
+  if (ringSelfCrosses(xy)) return toast('The outline crosses itself. Undo back to before the crossing and go round the other way.', true);
+  const m2 = Math.abs(ringArea(xy));
+  if (m2 < 400) return toast('That area is too small to plan.', true);
+  stopDrawing();
+  state.area = { ring, flights: 0, done: [], areaM2: m2 };
+  areaPlan = null;
+  save();
+  drawArea();
+  selectTile('area:1', false);
+  ensureAreaPlan().then((plan) => {
+    if (!plan || !plan.ok) return;
+    const lats = ring.map((q) => q[1]);
+    const lons = ring.map((q) => q[0]);
+    fitTile({ south: Math.min(...lats), north: Math.max(...lats), west: Math.min(...lons), east: Math.max(...lons) });
+  });
+}
+
+$('a-draw').addEventListener('click', startDrawing);
+$('a-cancel').addEventListener('click', stopDrawing);
+$('a-finish').addEventListener('click', finishDrawing);
+$('a-undo').addEventListener('click', () => {
+  if (!drawing) return;
+  drawing.pts.pop();
+  drawDraft();
+  renderAreaCard();
+});
+$('a-clear').addEventListener('click', () => {
+  if (!state.area) return;
+  const flown = state.area.done.length;
+  if (flown && !confirm(`Delete the area? ${flown} of its flights are marked flown.`)) return;
+  state.area = null;
+  areaPlan = null;
+  if (isAreaId(state.selected)) state.selected = null;
+  save();
+  drawArea();
+  renderAreaCard();
+  refreshRoute();
+});
+map.on('mousemove', (e) => {
+  if (!drawing) return;
+  drawing.cursor = [e.lngLat.lng, e.lngLat.lat];
+  drawDraft();
+});
+document.addEventListener('keydown', (e) => {
+  if (!drawing || /^(INPUT|SELECT|TEXTAREA)$/.test(e.target.tagName)) return;
+  if (e.key === 'Escape') stopDrawing();
+  else if (e.key === 'Enter') finishDrawing();
+  else if (e.key === 'Backspace' || (e.key === 'z' && (e.ctrlKey || e.metaKey))) {
+    e.preventDefault();
+    drawing.pts.pop();
+    drawDraft();
+    renderAreaCard();
+  }
 });
 
 // ---------- route settings ----------
@@ -1055,6 +1428,7 @@ $('tpl-file').addEventListener('change', async (e) => {
     state.template = { name: file.name, b64: bytesToB64(bytes) };
     save();
     renderTemplate();
+renderAreaCard();
     refreshRoute();
     toast('Template loaded.');
   } catch (err) {
@@ -1099,7 +1473,7 @@ $('panel-toggle').addEventListener('click', () => {
 setupCards();
 // the phone layout's Map/Plan button sits just above the panel, whatever its height
 new ResizeObserver(() => document.documentElement.style.setProperty('--panel-h', `${$('panel').offsetHeight}px`)).observe($('panel'));
-for (const id of ['sec-route', 'sec-template']) setCardOpen($(id), false);
+for (const id of ['sec-route', 'sec-template', 'sec-area']) setCardOpen($(id), false);
 setCardOpen($('sec-grid'), !state.grid);
 setCardOpen($('sec-tile'), true);
 renderSummaries();

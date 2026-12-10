@@ -212,7 +212,7 @@ export function genericKmz(route, speed, drone) {
 /** Plain KML of the route, for Google Earth / checking. */
 export function routeKml(tile, route) {
   const coords = route.waypoints.map((w) => `${fmt(w.lon)},${fmt(w.lat)},${fmt(w.alt, 2)}`).join(' ');
-  const ring = [[tile.west, tile.south], [tile.east, tile.south], [tile.east, tile.north], [tile.west, tile.north], [tile.west, tile.south]]
+  const ring = (tile.corners ? [...tile.corners, tile.corners[0]] : [[tile.west, tile.south], [tile.east, tile.south], [tile.east, tile.north], [tile.west, tile.north], [tile.west, tile.south]])
     .map(([x, y]) => `${fmt(x)},${fmt(y)}`).join(' ');
   return `<?xml version="1.0" encoding="UTF-8"?>
 <kml xmlns="http://www.opengis.net/kml/2.2">

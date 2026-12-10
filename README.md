@@ -42,6 +42,21 @@ npm run build    # static site in dist/
   list, and the old list comes back if you set the same grid again. **Save progress** writes
   everything to a JSON file.
 
+## Custom area
+
+Instead of grid tiles, draw any shape: **Custom area → Draw area**, then tap points on the map
+and tap the first point (white) or **Close shape** to finish. Undo point (or Backspace) takes
+the last point back; Escape cancels. An outline that crosses itself is refused.
+
+The area is planned with the current route settings (streets + garden lines, or grid lines),
+clipped to the shape: only streets, garden lines and houses inside it count. If it fits in one
+battery (95% of it, keeping a little for reaching the start) it is one flight. If not, it is cut
+into 2, 3, ... strips of equal area across its longer side until every strip's flight fits:
+**Flight 1, Flight 2, ...** on the map and in the card. Tap a flight (on the map or its button)
+to see its route, export it and mark it flown, just like a tile. The area and its flown marks
+are saved; changing the route settings plans it again (and resets the marks if the number of
+flights changes).
+
 ## Street route (default)
 
 One flight per tile does everything: the 360 camera records all around at once, so the route

@@ -283,3 +283,32 @@ test('fit to battery, grid pattern: the biggest tile whose lawnmower fits', asyn
   assert.ok(Math.abs(fitGridSize({ ...ZG, rotation: 30 }, opts, 900).size - fit.size) <= 20);
   assert.equal(fitGridSize({ ...ZG }, { ...opts, speed: 0.01 }, 60), null);
 });
+
+test('drawn area: an L shape, the lawnmower only flies over it (plus the margin)', async () => {
+  const { areaPlane, areaTile, tileFrame } = await import('../src/grid.js');
+  const { pointInRing } = await import('../src/geom.js');
+  // L: 300 x 100 m bar plus a 100 x 200 m leg (local metres around a point in Zagreb)
+  const plane = areaPlane([[ZG.lon, ZG.lat]]);
+  const ring = [[0, 0], [300, 0], [300, 100], [100, 100], [100, 300], [0, 300]];
+  const t = areaTile(plane, ring, 'area:1', 'Area');
+  assert.ok(Math.abs(t.areaM2 - 50000) < 1);
+  const r = planRoute(t, { spacing: 25, margin: 10, direction: 'ns', altitude: 50 });
+  const f = tileFrame(t);
+  const grown = [[-10.5, -10.5], [310.5, -10.5], [310.5, 110.5], [110.5, 110.5], [110.5, 310.5], [-10.5, 310.5]];
+  for (const w of r.waypoints) {
+    const q = f.toXY(w.lon, w.lat);
+    assert.ok(pointInRing(q, grown), `waypoint outside the area: ${q.map(Math.round)}`);
+  }
+  // lines over the bar (x > 100) stop at y = 110, not 310
+  const tall = r.waypoints.map((w) => f.toXY(w.lon, w.lat)).filter(([x]) => x > 120);
+  assert.ok(tall.length && tall.every(([, y]) => y <= 110.5));
+});
+
+test('splitRing: equal-area strips that cover the shape', async () => {
+  const { splitRing, ringArea } = await import('../src/geom.js');
+  const ring = [[0, 0], [300, 0], [300, 100], [100, 100], [100, 300], [0, 300]];
+  const parts = splitRing(ring, 3);
+  assert.equal(parts.length, 3);
+  const areas = parts.map((q) => Math.abs(ringArea(q)));
+  for (const a of areas) assert.ok(Math.abs(a - 50000 / 3) < 50, `area ${a}`);
+});

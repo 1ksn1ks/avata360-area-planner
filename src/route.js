@@ -16,22 +16,47 @@ export const ROUTE_DEFAULTS = {
 // margin past every edge. On a turned grid the lines turn with the tiles.
 function linesFor(tile, p, dir) {
   const f = tileFrame(tile);
-  const x0 = f.box.x0 - p.margin;
-  const x1 = f.box.x1 + p.margin;
-  const y0 = f.box.y0 - p.margin;
-  const y1 = f.box.y1 + p.margin;
+  // lines are spaced over the shape itself; only their ends run past it
+  const across0 = f.ring ? 0 : p.margin;
+  const mx = dir === 'ew' ? p.margin : across0;
+  const my = dir === 'ew' ? across0 : p.margin;
+  const x0 = f.box.x0 - mx;
+  const x1 = f.box.x1 + mx;
+  const y0 = f.box.y0 - my;
+  const y1 = f.box.y1 + my;
   const out = [];
   const across = dir === 'ew' ? y1 - y0 : x1 - x0;
   const count = Math.max(2, Math.ceil(across / p.spacing) + 1);
   for (let k = 0; k < count; k++) {
     const t = k / (count - 1);
+    let a;
+    let b;
     if (dir === 'ew') {
       const y = y0 + (y1 - y0) * t;
-      out.push([f.toLL(x0, y), f.toLL(x1, y)]);
+      [a, b] = [[x0, y], [x1, y]];
     } else {
       const x = x0 + (x1 - x0) * t;
-      out.push([f.toLL(x, y0), f.toLL(x, y1)]);
+      [a, b] = [[x, y0], [x, y1]];
     }
+    if (!f.ring) {
+      out.push([f.toLL(...a), f.toLL(...b)]);
+      continue;
+    }
+    // a drawn area: only the parts of the line over it, each run on past its
+    // edge by the margin (merged where the runs overlap)
+    const L = Math.hypot(b[0] - a[0], b[1] - a[1]);
+    const ux = (b[0] - a[0]) / L;
+    const uy = (b[1] - a[1]) / L;
+    const runs = [];
+    for (const [p0, p1] of f.clip(a, b)) {
+      let s0 = (p0[0] - a[0]) * ux + (p0[1] - a[1]) * uy - p.margin;
+      const s1 = (p1[0] - a[0]) * ux + (p1[1] - a[1]) * uy + p.margin;
+      const last = runs[runs.length - 1];
+      if (last && s0 <= last[1]) last[1] = Math.max(last[1], s1);
+      else runs.push([Math.max(0, s0), Math.min(L, s1)]);
+    }
+    if (!runs.length) continue;
+    out.push(runs.flatMap(([r0, r1]) => [f.toLL(a[0] + ux * r0, a[1] + uy * r0), f.toLL(a[0] + ux * r1, a[1] + uy * r1)]));
   }
   return out;
 }
@@ -45,7 +70,7 @@ function serpentine(lines, near) {
       const pts = [];
       ls.forEach((l, k) => {
         const flip = (k % 2 === 1) !== revFirst;
-        pts.push(...(flip ? [l[1], l[0]] : [l[0], l[1]]));
+        pts.push(...(flip ? [...l].reverse() : l));
       });
       variants.push(pts);
     }

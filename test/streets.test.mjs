@@ -212,3 +212,19 @@ test('a turned tile: streets clipped to the turned square, every street flown', 
     assert.ok(Math.abs(x) <= 100.5 && Math.abs(y) <= 100.5, `outside: ${x}, ${y}`);
   }
 });
+
+test('drawn area: streets and houses only inside the shape', async () => {
+  const { areaPlane, areaTile } = await import('../src/grid.js');
+  const plane = areaPlane([[F.toLL(0, 0).lon, F.toLL(0, 0).lat]]);
+  // a triangle over a # of streets
+  const tri = [[-150, -150], [150, -150], [-150, 150]].map(([x, y]) => plane.toXY(F.toLL(x, y).lon, F.toLL(x, y).lat));
+  const t = areaTile(plane, tri, 'area:1', 'Area');
+  const roads = [road('minor', [-200, -40], [200, -40]), road('minor', [-200, 40], [200, 40]), road('minor', [-40, -200], [-40, 200]), road('minor', [40, -200], [40, 200])];
+  const r = planStreetRoute(t, { roads, buildings: [] }, { gardens: false });
+  // inside the triangle x + y <= 0: y=-40 from x=-150..40 (190), y=40 from -150..-40 (110), x=-40 from -150..40 (190), x=40 from -150..-40 (110)
+  assert.ok(Math.abs(r.streetM - 600) < 3, `street ${r.streetM}`);
+  for (const w of r.waypoints) {
+    const [x, y] = F.toXY(w.lon, w.lat);
+    assert.ok(x + y <= 0.6 && x >= -150.5 && y >= -150.5, `outside: ${x.toFixed(1)}, ${y.toFixed(1)}`);
+  }
+});
