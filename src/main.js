@@ -55,7 +55,48 @@ const save = () => {
   } catch (err) {
     toast('Could not save in this browser: ' + err.message, true);
   }
+  renderSummaries();
 };
+
+// ---------- collapsible panel sections ----------
+// Each card's title becomes a button that opens and closes it. Closed, the
+// title shows a one-line summary of the settings inside.
+function setupCards() {
+  for (const card of document.querySelectorAll('#panel .card')) {
+    const h2 = card.querySelector(':scope > h2');
+    if (!h2) continue;
+    const body = document.createElement('div');
+    body.className = 'card-body';
+    while (h2.nextSibling) body.appendChild(h2.nextSibling);
+    card.appendChild(body);
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'card-head';
+    btn.innerHTML = `<span class="card-title">${h2.textContent}</span><span class="card-sum"></span><span class="chev" aria-hidden="true"></span>`;
+    h2.textContent = '';
+    h2.appendChild(btn);
+    btn.addEventListener('click', () => setCardOpen(card, card.classList.contains('collapsed')));
+  }
+}
+function setCardOpen(card, open) {
+  card.classList.toggle('collapsed', !open);
+  const btn = card.querySelector('.card-head');
+  if (btn) btn.setAttribute('aria-expanded', String(open));
+}
+function renderSummaries() {
+  const sum = (id, text) => {
+    const el = document.querySelector(`#${id} .card-sum`);
+    if (el) el.textContent = text;
+  };
+  const g = state.grid;
+  const rot = g ? foldRotation(g.rotation) : 0;
+  sum('sec-grid', g ? `${g.size} m tiles${rot ? ` · ${rot}°` : ''}${g.limit > 0 ? ` · ±${fmtM(g.limit)}` : ''}` : 'not set');
+  const r = state.route;
+  sum('sec-route', r.pattern === 'grid'
+    ? `Grid ${r.altitude} m · ${r.spacing} m apart · ${r.speed} m/s · ${r.battery} min`
+    : `Streets ${r.streetHeight} m${r.gardens ? ` + gardens ${r.gardenHeight} m` : ''} · ${r.speed} m/s · ${r.battery} min`);
+  sum('sec-template', state.template ? state.template.name : 'none loaded');
+}
 
 // rotation 0 keeps the old key, so progress saved before rotation existed still matches
 const gridKey = (g) => `${g.lat.toFixed(7)}|${g.lon.toFixed(7)}|${g.size}|${g.anchor}${foldRotation(g.rotation) ? `|${foldRotation(g.rotation)}` : ''}`;
@@ -440,7 +481,7 @@ function fitTile(t) {
     }
   }
   map.fitBounds([[west, south], [east, north]], {
-    padding: desktop ? { top: 70, bottom: 70, left: 400, right: 80 } : { top: 50, bottom: window.innerHeight * 0.55 + 40, left: 40, right: 40 },
+    padding: desktop ? { top: 70, bottom: 70, left: $('panel').offsetWidth + 60, right: 80 } : { top: 50, bottom: window.innerHeight * 0.55 + 40, left: 40, right: 40 },
     maxZoom: 18,
     duration: 900,
   });
@@ -1055,6 +1096,13 @@ $('panel-toggle').addEventListener('click', () => {
 });
 
 // ---------- start ----------
+setupCards();
+// the phone layout's Map/Plan button sits just above the panel, whatever its height
+new ResizeObserver(() => document.documentElement.style.setProperty('--panel-h', `${$('panel').offsetHeight}px`)).observe($('panel'));
+for (const id of ['sec-route', 'sec-template']) setCardOpen($(id), false);
+setCardOpen($('sec-grid'), !state.grid);
+setCardOpen($('sec-tile'), true);
+renderSummaries();
 if (state.grid) {
   $('g-lat').value = state.grid.lat;
   $('g-lon').value = state.grid.lon;
