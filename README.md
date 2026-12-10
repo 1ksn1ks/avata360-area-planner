@@ -8,6 +8,22 @@ ready as a DJI Fly mission file.
 The globe is the same as in step_by_step: MapLibre, the OpenFreeMap Liberty style and the
 globe projection, with the same base layers held back on the zoomed-out globe.
 
+## The panel
+
+From top to bottom:
+
+1. **Tiles | My areas**: choose where to fly. *Tiles* covers a whole region in squares (the
+   **Tiles** card: Next tile, and Grid settings). *My areas* is for shapes you draw yourself (the
+   **My areas** card). Only the chosen one is shown, and the grid is hidden in My areas.
+2. **Flight**: the picked tile or area flight: flight time, length, heights, how much of the
+   houses it sees, problems in red, **Download KMZ** and **Mark flown**. Everything else is under
+   **Details**.
+3. **Flight settings**: pattern, heights, speed and battery; the rest under **More settings**.
+4. **DJI Fly setup**: needed once, so DJI Fly opens the routes.
+5. **Save & share**: project files, map files (GeoJSON / KML) and the history.
+
+New users get a three-step **Getting started** box; the **?** at the top brings it back.
+
 ## Run
 
 ```
@@ -42,12 +58,12 @@ npm run build    # static site in dist/
 - **Next tile**: the nearest tile to the start point that is not marked flown. Repeating it
   grows outward ring by ring.
 - Flown tiles are kept per grid (start point + size + anchor + rotation). Changing the grid starts a new
-  list, and the old list comes back if you set the same grid again. **Save project file** (Project & history card) writes
+  list, and the old list comes back if you set the same grid again. **Save project file** (Save & share card) writes
   everything to a JSON file.
 
-## Custom area
+## My areas
 
-Instead of grid tiles, draw any shape: **Custom area → Draw area**, then tap points on the map
+Instead of grid tiles, draw any shape: **My areas → Draw area**, then tap points on the map
 and tap the first point (white) or **Close shape** to finish. Undo point (or Backspace) takes
 the last point back; Escape cancels. An outline that crosses itself is refused.
 
@@ -60,7 +76,7 @@ to see its route, export it and mark it flown, just like a tile. The area and it
 are saved; changing the route settings plans it again (and resets the marks if the number of
 flights changes).
 
-**Every area you draw is kept** in the list in the Custom area card, with its size and how many
+**Every area you draw is kept** in the list in the My areas card, with its size and how many
 of its flights are flown. Tap a row (or the dashed outline on the map) to open that area; tap its
 name to rename it. **Delete this area** removes the open one; it goes to the trash, and
 **Restore** in the history brings it back.
@@ -69,8 +85,8 @@ With many areas:
 
 - **Search** (from 2 areas on): every word must match the name or the category; case and
   accents don't matter (`salata` finds Šalata).
-- **Categories**: name your own. Pick one for the open area under **Category of the open area**
-  (or **New category…** there). **Categories** at the bottom of the card renames a category
+- **Categories**: name your own. Pick one for the open area under **Category** (below its flights)
+  (or **New category…** there). **Manage categories** at the bottom of the card renames a category
   (every area in it follows; renaming onto an existing name joins the two), deletes one (its
   areas stay, uncategorised) or adds one. While one category is shown, new drawings go into it.
 - **Show**: all categories, grouped (tap a group's title to fold it), one category, or the
@@ -80,9 +96,9 @@ With many areas:
 Categories travel with the shapes: a `category` property in GeoJSON, and folders in KML
 (Google Earth folders come back in as categories).
 
-## Project & history
+## Save & share
 
-Everything is saved in this browser as you work. The **Project & history** card is for keeping and
+Everything is saved in this browser as you work. The **Save & share** card is for keeping and
 sharing it:
 
 - **Project / template name**: the name used for the files you save.
@@ -212,7 +228,7 @@ Mobile, Windows and Onboard). DJI Fly only opens missions it made itself, stored
 `/Android/data/dji.go.v5/files/waypoint/<UUID>/<UUID>.kmz` on the controller. So:
 
 1. In DJI Fly, make a waypoint mission with 2 points and no actions, and save it.
-2. Copy its `.kmz` from the controller to the PC, then load it in **DJI Fly template**.
+2. Copy its `.kmz` from the controller to the PC, then load it in **DJI Fly setup**.
    The app shows the drone model id and settings it read from it.
 3. Pick a tile and **Download KMZ**. The file keeps the template's name, with our waypoints
    written into DJI Fly's own file. Everything else in the file is kept.

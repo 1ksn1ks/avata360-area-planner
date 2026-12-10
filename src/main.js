@@ -108,16 +108,17 @@ function renderSummaries() {
   };
   const g = state.grid;
   const rot = g ? foldRotation(g.rotation) : 0;
-  sum('sec-grid', g ? `${g.size} m tiles${rot ? ` · ${rot}°` : ''}${g.limit > 0 ? ` · ±${fmtM(g.limit)}` : ''}${state.showGrid === false ? ' · hidden' : ''}` : 'not set');
+  sum('sec-grid', g ? `${g.size} m tiles${rot ? ` · ${rot}°` : ''} · ${doneSet().size} flown${state.showGrid === false ? ' · hidden' : ''}` : 'no grid yet');
   const r = state.route;
   sum('sec-route', r.pattern === 'grid'
-    ? `Grid ${r.altitude} m ${r.groundRef === 'lowest' ? 'over lowest ground' : 'above take-off'} · ${r.spacing} m apart · ${r.speed} m/s · ${r.battery} min`
-    : `Streets ${r.streetHeight} m${r.gardens ? ` + gardens ${r.gardenHeight} m` : ''} · ${r.speed} m/s · ${r.battery} min`);
-  sum('sec-template', state.template ? state.template.name : 'none loaded');
+    ? `Grid · ${r.altitude} m · ${r.spacing} m apart · ${r.battery} min`
+    : `Streets ${r.streetHeight} m${r.gardens ? ` + gardens ${r.gardenHeight} m` : ''} · ${r.battery} min`);
+  sum('sec-template', state.template ? `ready · ${state.template.name}` : 'not set up yet');
+  document.getElementById('sec-template').classList.toggle('todo', !state.template);
   const ca = curArea();
   const nA = state.areas.length;
-  sum('sec-area', !nA ? 'none' : `${nA} saved${ca ? ` · ${ca.name}${areaPlan && areaPlan.ok ? ` · ${areaPlan.pieces.length === 1 ? '1 flight' : `${areaPlan.pieces.length} flights`}` : ''}` : ''}`);
-  sum('sec-data', `${state.projectName || 'My project'} · ${state.history.length} event${state.history.length === 1 ? '' : 's'}`);
+  sum('sec-area', !nA ? 'none yet' : `${nA} saved${ca ? ` · ${ca.name}${areaPlan && areaPlan.ok ? ` · ${areaPlan.pieces.length === 1 ? '1 flight' : `${areaPlan.pieces.length} flights`}` : ''}` : ''}`);
+  sum('sec-data', state.projectName || 'My project');
 }
 
 // rotation 0 keeps the old key, so progress saved before rotation existed still matches
@@ -511,7 +512,7 @@ map.on('click', (e) => {
     const plane = areaPlane(o.ring);
     if (pointInRing(plane.toXY(e.lngLat.lng, e.lngLat.lat), o.ring.map(([lon, lat]) => plane.toXY(lon, lat)))) return openArea(o.id, false);
   }
-  if (!grid || state.showGrid === false) return;
+  if (!grid || state.showGrid === false || currentMode() !== 'tiles') return;
   const t = grid.tileAt(e.lngLat.lat, e.lngLat.lng);
   if (!t) return;
   if (!grid.inLimit(t.center, state.grid.limit)) {
@@ -529,7 +530,7 @@ function setPicking(on) {
 }
 
 // ---------- show / hide the grid ----------
-// A map button (under the location button) and a checkbox in the Grid card.
+// A map button (under the location button) and a checkbox in the Tiles card (More grid options).
 const GRID_LAYERS = ['tiles-fill', 'tiles-line', 'tiles-label', 'limit-line'];
 class GridToggle {
   onAdd() {
@@ -539,7 +540,14 @@ class GridToggle {
     this.btn.type = 'button';
     this.btn.className = 'grid-toggle';
     this.btn.innerHTML = '<svg viewBox="0 0 20 20" width="18" height="18" aria-hidden="true"><path d="M3 3h14v14H3zM3 7.7h14M3 12.3h14M7.7 3v14M12.3 3v14" fill="none" stroke="currentColor" stroke-width="1.6"/></svg>';
-    this.btn.addEventListener('click', () => setShowGrid(!state.showGrid));
+    this.btn.addEventListener('click', () => {
+      if (currentMode() !== 'tiles') {
+        setMode('tiles');
+        if (state.showGrid === false) setShowGrid(true);
+        return;
+      }
+      setShowGrid(!state.showGrid);
+    });
     this.el.appendChild(this.btn);
     return this.el;
   }
@@ -558,10 +566,10 @@ function setShowGrid(on) {
 }
 
 function applyGridVisibility() {
-  const on = state.showGrid !== false;
+  const on = state.showGrid !== false && currentMode() === 'tiles';
   for (const id of GRID_LAYERS) if (map.getLayer(id)) map.setLayoutProperty(id, 'visibility', on ? 'visible' : 'none');
   if (startMarker) startMarker.getElement().style.display = on ? '' : 'none';
-  $('g-show').checked = on;
+  $('g-show').checked = state.showGrid !== false;
   if (gridToggle.btn) {
     gridToggle.btn.classList.toggle('off', !on);
     gridToggle.btn.title = on ? 'Hide the grid' : 'Show the grid';
@@ -656,8 +664,10 @@ function applyGrid(cfg, { quiet = false } = {}) {
 function gridNote() {
   const g = state.grid;
   const n = doneSet().size;
+  $('g-ready').hidden = !g;
   if (!g) {
-    $('g-note').textContent = 'Pick a start point, choose the tile size, then Make grid.';
+    $('g-note').textContent = 'Pick a start point on the map, choose a tile size (or Fit to battery), then Make grid.';
+    $('g-setup').open = true;
     $('t-progress').textContent = '';
     return;
   }
@@ -666,7 +676,7 @@ function gridNote() {
     $('g-note').textContent = `${g.size} m square tiles turned ${g.rotation}°, over ${area}. Drag the pink pin to move the grid.`;
   } else {
     const area = g.limit > 0 ? `a ${fmtM(2 * g.limit)} square` : 'the whole globe';
-    $('g-note').textContent = `${g.size} m tiles over ${area}. Tiles are ${g.size} m north–south and a little wider east–west, so each row closes around the globe. Drag the pink pin to move the grid.`;
+    $('g-note').textContent = `${g.size} m tiles over ${area}. Drag the pink pin to move the grid.`;
   }
   $('t-progress').textContent = n ? `${n} tile${n === 1 ? '' : 's'} flown in this grid.` : 'No tiles flown yet in this grid.';
 }
@@ -799,6 +809,7 @@ $('g-apply').addEventListener('click', () => {
       save();
       renderData();
     }
+    $('g-setup').open = false; // the grid is ready: Next tile is what matters now
     const t = grid.tile(0, 0);
     if (t) fitTile(t);
   }
@@ -900,7 +911,14 @@ function gridPlan(t, ground) {
 }
 
 function selectTile(id, fit = true) {
+  // a grid tile belongs to Tiles, an area flight to My areas
+  const want = id && isAreaId(id) ? 'areas' : id ? 'tiles' : currentMode();
+  if (want !== currentMode()) {
+    state.mode = want;
+    applyMode();
+  }
   state.selected = id;
+  if (id && !isAreaId(id)) state.lastTile = id; // to come back to after My areas
   save();
   drawTiles();
   drawArea();
@@ -951,6 +969,8 @@ async function refreshRoute() {
     currentRoute = null;
     currentData = null;
     $('t-info').hidden = true;
+    const fsum = document.querySelector('#sec-flight .card-sum');
+    if (fsum) fsum.textContent = 'nothing picked';
     drawRoute();
     drawHouses();
     return;
@@ -1029,12 +1049,23 @@ function renderCover(r) {
   $('t-poor').textContent = c.poor;
 }
 
+// "Tile R2 C5", or the area's own name ("Park", "Park, flight 2 of 3")
+function flightLabel(t) {
+  if (!t.area) return `Tile ${t.label}`;
+  const a = curArea();
+  if (!a) return t.label;
+  const m = /flight (\d+) of (\d+)/.exec(t.label || '');
+  return m ? `${a.name}, flight ${m[1]} of ${m[2]}` : a.name;
+}
+
+const TOP_ROWS = ['Flight time (est.)', 'Route length', 'DJI Fly height', 'Above the ground'];
+
 function renderTileInfo(t, loading = null) {
   const r = currentRoute;
   const s = state.route;
   const flown = isFlown(t.id);
   $('t-info').hidden = false;
-  $('t-label').textContent = t.area ? t.label : `Tile ${t.label}`;
+  $('t-label').textContent = flightLabel(t);
   $('t-status').textContent = flown ? 'flown' : 'not flown';
   $('t-status').className = 'pill' + (flown ? ' flown' : '');
   $('t-done').textContent = flown ? 'Mark not flown' : 'Mark flown';
@@ -1120,7 +1151,14 @@ function renderTileInfo(t, loading = null) {
     if (routeNote) warn.push(['bad', routeNote]);
     if (s.takeoff === 'here' && !userLoc) warn.push(['bad', 'Take off "where I am now" needs location on (top right). Using the green start point.']);
   }
-  $('t-stats').innerHTML = rows.map(([a, b]) => `<dt>${a}</dt><dd>${esc(b)}</dd>`).join('');
+  // the few numbers that matter first; the rest under Details
+  const top = TOP_ROWS.map((k) => rows.find(([a]) => a === k)).filter(Boolean);
+  const rest = rows.filter((r) => !top.includes(r));
+  const dl = (list) => list.map(([a, b]) => `<dt>${a}</dt><dd>${esc(b)}</dd>`).join('');
+  $('t-stats').innerHTML = dl(top);
+  $('t-stats-more').innerHTML = dl(rest);
+  const fsum = document.querySelector('#sec-flight .card-sum');
+  if (fsum) fsum.textContent = `${flightLabel(t)} · ${fmtT(r.seconds)}`;
 
   if (r.waypoints.length > s.maxWaypoints) {
     warn.unshift(['bad', `${r.waypoints.length} waypoints, over your max of ${s.maxWaypoints}. Use smaller tiles${r.pattern === 'grid' ? ' or wider line spacing' : ''}.`]);
@@ -1135,8 +1173,13 @@ function renderTileInfo(t, loading = null) {
     // (a grid levelled over the lowest ground starts next to that spot instead)
     warn.push(['', 'Turn on location (top right) so the route starts nearest you.']);
   }
-  if (!state.template) warn.push(['', 'No DJI Fly template loaded. The KMZ will be generic WPML, and DJI Fly will probably not open it.']);
-  $('t-warn').innerHTML = warn.map(([cls, msg]) => `<li class="${cls}">${esc(msg)}</li>`).join('');
+  if (!state.template) warn.push(['bad', 'DJI Fly setup is not done yet, so DJI Fly may not open this KMZ. It takes a minute, once: see DJI Fly setup below.']);
+  // problems stay in view; the rest are notes under Details
+  const bad = warn.filter(([cls]) => cls === 'bad');
+  const notes = warn.filter(([cls]) => cls !== 'bad');
+  $('t-warn').innerHTML = bad.map(([cls, msg]) => `<li class="${cls}">${esc(msg)}</li>`).join('');
+  $('t-notes').innerHTML = notes.map(([cls, msg]) => `<li class="${cls}">${esc(msg)}</li>`).join('');
+  $('t-more-sum').textContent = notes.length ? `Details and ${notes.length} note${notes.length === 1 ? '' : 's'}` : 'Details';
 }
 
 $('t-next').addEventListener('click', () => {
@@ -1391,17 +1434,20 @@ function renderAreaCard(busy = null) {
   $('a-clear').hidden = d || !a;
   renderAreaList();
   let note = '';
+  let plan = '';
   if (d) {
     const n = drawing.pts.length;
     note = n < 3 ? `Tap the map to add points (${n} so far, at least 3).` : `${n} points. Keep tapping, or tap the first point (white) or Close shape to finish.`;
-  } else if (busy) note = busy;
-  else if (a && areaPlan && areaPlan.key === areaKey()) {
-    if (!areaPlan.ok) note = areaPlan.error;
+  } else if (!state.areas.length) note = 'Tap Draw area, then tap points on the map around the place you want to fly.';
+  if (!d && busy) plan = busy;
+  else if (!d && a && areaPlan && areaPlan.key === areaKey()) {
+    if (!areaPlan.ok) plan = areaPlan.error;
     else {
       const k = areaPlan.pieces.length;
-      note = `${fmtHa(areaPlan.areaM2)}: ${k === 1 ? 'one flight' : `${k} flights`} of up to ${state.route.battery} min (${state.route.pattern === 'grid' ? 'grid lines' : 'streets and garden lines'}).${k > 1 ? ' Tap a flight to see its route.' : ''}`;
+      plan = `${a.name}: ${fmtHa(areaPlan.areaM2)}, ${k === 1 ? 'one flight' : `${k} flights`} of up to ${state.route.battery} min.${k > 1 ? ' Tap a flight to see its route.' : ''}`;
     }
-  } else if (a) note = 'Open a flight to plan the area with the current settings.';
+  } else if (!d && a) plan = `${a.name}: plan its flights with the current settings.`;
+  $('a-plan').textContent = plan;
   $('a-note').textContent = note;
   const chips = $('a-flights');
   chips.innerHTML = '';
@@ -1835,6 +1881,8 @@ function showPattern() {
   const streets = state.route.pattern === 'streets';
   $('opts-streets').hidden = !streets;
   $('opts-grid').hidden = streets;
+  document.querySelector('.opts-streets-more').hidden = !streets;
+  document.querySelector('.opts-grid-more').hidden = streets;
   $('r-alt-label').textContent = state.route.groundRef === 'lowest' ? 'Height over lowest ground (m)' : 'Height above take-off (m)';
 }
 $('r-ref').value = state.route.groundRef;
@@ -1951,6 +1999,7 @@ function renderData() {
     }
     list.appendChild(li);
   }
+  $('d-hist-sum').textContent = `History (${items.length})`;
   $('d-more').hidden = items.length <= 40;
   $('d-more').textContent = historyAll ? 'Show the latest 40' : `Show all ${items.length}`;
   renderSummaries();
@@ -1997,7 +2046,7 @@ $('d-open').addEventListener('change', async (e) => {
     const obj = JSON.parse(f.text);
     const data = readProject(obj);
     const name = obj.name || data.projectName || f.name;
-    if (!confirm(`Open "${name}"? It replaces your areas, flown tiles, grid, settings and history. Yours are backed up first: "Undo" in Project & history brings them back.`)) return;
+    if (!confirm(`Open "${name}"? It replaces your areas, flown tiles, grid, settings and history. Yours are backed up first: "Undo" in Save & share brings them back.`)) return;
     keepBackup('open');
     const d = defaults();
     const template = state.template;
@@ -2097,13 +2146,57 @@ $('panel-toggle').addEventListener('click', () => {
   $('panel-toggle').textContent = closed ? 'Plan' : 'Map';
 });
 
+// ---------- Tiles or My areas ----------
+function currentMode() {
+  return state.mode === 'areas' ? 'areas' : 'tiles';
+}
+function applyMode() {
+  const areas = currentMode() === 'areas';
+  $('sec-grid').hidden = areas;
+  $('sec-area').hidden = !areas;
+  for (const [id, on] of [['mode-tiles', !areas], ['mode-areas', areas]]) {
+    $(id).classList.toggle('on', on);
+    $(id).setAttribute('aria-selected', String(on));
+  }
+  applyGridVisibility();
+}
+function setMode(m) {
+  if (m === currentMode()) return;
+  state.mode = m;
+  if (m === 'tiles' && drawing) stopDrawing();
+  applyMode();
+  // keep what is picked only if it belongs here: in My areas, open the area's first flight
+  if (m === 'areas' && !isAreaId(state.selected)) {
+    if (curArea()) return selectTile('area:1', false);
+    state.selected = null;
+  } else if (m === 'tiles' && isAreaId(state.selected)) {
+    if (grid && state.lastTile && grid.tileById(state.lastTile)) return selectTile(state.lastTile, false);
+    state.selected = null;
+  }
+  save();
+  drawTiles();
+  drawArea();
+  renderAreaCard();
+  refreshRoute();
+}
+$('mode-tiles').addEventListener('click', () => setMode('tiles'));
+$('mode-areas').addEventListener('click', () => setMode('areas'));
+
+$('help-btn').addEventListener('click', () => {
+  $('intro').hidden = !$('intro').hidden;
+});
+$('intro-close').addEventListener('click', () => {
+  state.introSeen = true;
+  save();
+  $('intro').hidden = true;
+});
+
 // ---------- start ----------
 setupCards();
 // the phone layout's Map/Plan button sits just above the panel, whatever its height
 new ResizeObserver(() => document.documentElement.style.setProperty('--panel-h', `${$('panel').offsetHeight}px`)).observe($('panel'));
-for (const id of ['sec-route', 'sec-template', 'sec-area', 'sec-data']) setCardOpen($(id), false);
-setCardOpen($('sec-grid'), !state.grid);
-setCardOpen($('sec-tile'), true);
+for (const id of ['sec-route', 'sec-template', 'sec-data']) setCardOpen($(id), false);
+$('g-setup').open = !state.grid;
 renderSummaries();
 if (state.grid) {
   $('g-lat').value = state.grid.lat;
@@ -2119,6 +2212,9 @@ if (state.grid) {
 }
 renderTemplate();
 if (state.grid && !state.grids[gridKey(state.grid)]) state.grids[gridKey(state.grid)] = { ...state.grid };
+if (!state.mode) state.mode = (state.areas.length && !state.grid) || isAreaId(state.selected) ? 'areas' : 'tiles';
+applyMode();
+$('intro').hidden = !!state.introSeen;
 renderAreaCard(); // the saved areas list, also when no flight is selected
 renderData();
 {

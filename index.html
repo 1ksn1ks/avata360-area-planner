@@ -11,47 +11,82 @@
 
   <aside id="panel" class="panel">
     <header class="panel-head">
-      <h1>AVATA TILES</h1>
-      <p class="sub">Split the globe into tiles, fly one tile per battery.</p>
+      <div class="head-row">
+        <h1>AVATA TILES</h1>
+        <button id="help-btn" class="help" type="button" title="How it works" aria-controls="intro">?</button>
+      </div>
+      <p class="sub">Plan 360° drone flights that each fit one battery.</p>
     </header>
 
-    <section class="card" id="sec-grid">
-      <h2>GRID</h2>
-      <label class="row">Start point
-        <span class="pair">
-          <input id="g-lat" type="number" step="0.000001" placeholder="lat" />
-          <input id="g-lon" type="number" step="0.000001" placeholder="lon" />
-        </span>
-      </label>
-      <div class="btns">
-        <button id="g-pick" type="button">Pick on map</button>
-        <button id="g-here" type="button">My location</button>
-      </div>
-      <label class="row">Start point is
-        <select id="g-anchor">
-          <option value="center">centre of the first tile</option>
-          <option value="corner">south-west corner of the first tile</option>
-        </select>
-      </label>
-      <label class="row">Tile size (m)
-        <span class="inline"><input id="g-size" type="number" min="20" step="10" value="200" /><button id="g-fit" type="button" title="Try tile sizes around the start point and pick the biggest one a battery can fly">Fit to battery</button></span>
-      </label>
-      <label class="row">Rotation
-        <span class="inline"><input id="g-rot" type="range" min="-45" max="45" step="0.5" value="0" /><output id="g-rot-v">0°</output><button id="g-align" type="button" title="Turn the grid to the main street direction around the start point">Match streets</button></span>
-      </label>
-      <label class="row">Area limit (± m, 0 = whole globe)
-        <input id="g-limit" type="number" min="0" step="100" value="0" />
-      </label>
-      <button id="g-apply" class="primary" type="button">Make grid</button>
-      <label class="check"><input id="g-show" type="checkbox" checked /> Show the grid on the map</label>
-      <p id="g-note" class="note"></p>
+    <section id="intro" class="intro" hidden>
+      <b>Getting started</b>
+      <ol>
+        <li><b>Choose where.</b> <i>Tiles</i> covers a whole region in squares. <i>My areas</i> lets you draw your own shapes.</li>
+        <li><b>Pick a flight</b> on the map. Its route shows, with the flight time and how much of the houses it sees.</li>
+        <li><b>Download KMZ</b> and copy it to the controller (set up <i>DJI Fly setup</i> once). Mark it flown afterwards.</li>
+      </ol>
+      <button id="intro-close" class="primary" type="button">Got it</button>
     </section>
 
-    <section class="card" id="sec-area">
-      <h2>CUSTOM AREA</h2>
-      <p class="hint">Draw any shape on the map. It is planned as one flight, or cut into as few flights as your battery needs. Every area you draw is kept here.</p>
+    <div class="modes" role="tablist" aria-label="What to fly">
+      <button id="mode-tiles" type="button" role="tab">Tiles<span>cover a whole region</span></button>
+      <button id="mode-areas" type="button" role="tab">My areas<span>draw your own shapes</span></button>
+    </div>
+
+    <section class="card" id="sec-grid">
+      <h2>TILES</h2>
+      <div id="g-ready" hidden>
+        <button id="t-next" class="primary big" type="button">Next tile</button>
+        <p class="hint center">or tap any tile on the map</p>
+        <p id="t-progress" class="note center"></p>
+      </div>
+      <details id="g-setup" class="block">
+        <summary>Grid settings</summary>
+        <label class="row">Start point
+          <span class="pair">
+            <input id="g-lat" type="number" step="0.000001" placeholder="lat" />
+            <input id="g-lon" type="number" step="0.000001" placeholder="lon" />
+          </span>
+        </label>
+        <div class="btns">
+          <button id="g-pick" type="button">Pick on map</button>
+          <button id="g-here" type="button">My location</button>
+        </div>
+        <label class="row">Tile size (m)
+          <span class="inline"><input id="g-size" type="number" min="20" step="10" value="200" /><button id="g-fit" type="button" title="Pick the biggest tile one battery can fly">Fit to battery</button></span>
+        </label>
+        <button id="g-apply" class="primary wide" type="button">Make grid</button>
+        <p id="g-note" class="note"></p>
+        <details class="more">
+          <summary>More grid options</summary>
+          <label class="row">Start point is
+            <select id="g-anchor">
+              <option value="center">centre of the first tile</option>
+              <option value="corner">south-west corner of the first tile</option>
+            </select>
+          </label>
+          <label class="row">Rotation
+            <span class="inline"><input id="g-rot" type="range" min="-45" max="45" step="0.5" value="0" /><output id="g-rot-v">0°</output><button id="g-align" type="button" title="Turn the grid to the main street direction around the start point">Match streets</button></span>
+          </label>
+          <label class="row">Area limit (± m, 0 = no limit)
+            <input id="g-limit" type="number" min="0" step="100" value="0" />
+          </label>
+          <label class="check"><input id="g-show" type="checkbox" checked /> Show the grid on the map</label>
+        </details>
+      </details>
+    </section>
+
+    <section class="card" id="sec-area" hidden>
+      <h2>MY AREAS</h2>
+      <div class="btns">
+        <button id="a-draw" type="button" class="primary">Draw area</button>
+        <button id="a-undo" type="button" hidden>Undo point</button>
+        <button id="a-finish" type="button" class="primary" hidden>Close shape</button>
+        <button id="a-cancel" type="button" hidden>Cancel</button>
+      </div>
+      <p id="a-note" class="note"></p>
       <div id="a-tools" class="atools" hidden>
-        <input id="a-search" type="search" placeholder="Search areas (name or category)" autocomplete="off" />
+        <input id="a-search" type="search" placeholder="Search areas" autocomplete="off" />
         <div class="grid2">
           <select id="a-cat" title="Show one category"></select>
           <select id="a-sort" title="Order"></select>
@@ -59,98 +94,26 @@
       </div>
       <div id="a-list" class="alist"></div>
       <p id="a-count" class="note" hidden></p>
-      <div class="btns">
-        <button id="a-draw" type="button">Draw area</button>
-        <button id="a-undo" type="button" hidden>Undo point</button>
-        <button id="a-finish" type="button" class="primary" hidden>Close shape</button>
-        <button id="a-cancel" type="button" hidden>Cancel</button>
-        <button id="a-clear" type="button" hidden>Delete this area</button>
-      </div>
-      <label id="a-catrow" class="row" hidden>Category of the open area
+      <p id="a-plan" class="note"></p>
+      <div id="a-flights" class="chips"></div>
+      <label id="a-catrow" class="row" hidden>Category
         <select id="a-setcat"></select>
       </label>
-      <p id="a-note" class="note"></p>
-      <div id="a-flights" class="chips"></div>
-      <details id="a-cats">
-        <summary>Categories</summary>
+      <button id="a-clear" type="button" class="quiet" hidden>Delete this area</button>
+      <details id="a-cats" class="more">
+        <summary>Manage categories</summary>
         <div id="a-catlist" class="catlist"></div>
         <div class="pair addcat">
           <input id="a-newcat" type="text" maxlength="40" placeholder="New category name" />
           <button id="a-addcat" type="button">Add</button>
         </div>
-        <p class="hint">Rename a category here and every area in it follows. Deleting a category keeps its areas (they become uncategorised).</p>
+        <p class="hint">Renaming moves every area with it. Deleting a category keeps its areas.</p>
       </details>
     </section>
 
-    <section class="card" id="sec-route">
-      <h2>ROUTE</h2>
-      <label class="row">Pattern
-        <select id="r-pattern">
-          <option value="streets">Streets: down the middle of every street</option>
-          <option value="grid">Grid: back-and-forth lines over the tile</option>
-        </select>
-      </label>
-
-      <div id="opts-streets">
-        <div class="grid2">
-          <label>Height above street (m)<input id="s-height" type="number" min="5" max="120" step="1" /></label>
-          <label>Typical house height (m)<input id="s-house" type="number" min="3" max="60" step="1" /></label>
-          <label>Clearance over roofs (m)<input id="s-clear" type="number" min="1" max="30" step="1" /></label>
-          <label>Roof check distance (m)<input id="s-roofdist" type="number" min="0" max="50" step="1" /></label>
-          <label>Garden line height (m)<input id="s-garden-h" type="number" min="10" max="120" step="1" /></label>
-        </div>
-        <label class="check"><input id="s-gardens" type="checkbox" /> Garden lines: through the middle of each block, for the backs of the houses</label>
-        <label class="check"><input id="s-main" type="checkbox" /> Main roads (primary, secondary, tertiary)</label>
-        <label class="check"><input id="s-service" type="checkbox" /> Service roads (driveways, car parks)</label>
-        <label class="check"><input id="s-ped" type="checkbox" /> Pedestrian streets and squares (often crowded)</label>
-        <label class="check"><input id="s-terrain" type="checkbox" /> Follow the ground (elevation data)</label>
-        <p class="hint">Heights are relative to the take-off spot, and the drone must take off there. Houses
-          without a known height count as the typical height. Each waypoint is raised over any house within
-          the check distance, plus the clearance.</p>
-      </div>
-
-      <div id="opts-grid" hidden>
-        <div class="grid2">
-          <label><span id="r-alt-label">Height over lowest ground (m)</span><input id="r-alt" type="number" min="5" max="500" step="1" /></label>
-          <label>Line spacing (m)<input id="r-spacing" type="number" min="2" step="1" /></label>
-          <label>Edge overlap (m)<input id="r-margin" type="number" min="0" step="1" /></label>
-        </div>
-        <label class="row">Lines
-          <select id="r-dir">
-            <option value="auto">along the longer side</option>
-            <option value="ew">east – west</option>
-            <option value="ns">north – south</option>
-          </select>
-        </label>
-        <label class="row">Height measured from
-          <select id="r-ref">
-            <option value="lowest">the lowest ground in the tile (elevation data)</option>
-            <option value="takeoff">the take-off spot</option>
-          </select>
-        </label>
-        <label class="check"><input id="r-cross" type="checkbox" /> Crosshatch (second pass at 90°)</label>
-        <p class="hint">From the lowest ground: the drone flies level at that height over the tile's lowest
-          point, so it is lower over higher ground. The app turns it into the height DJI Fly needs (above
-          the take-off spot) and warns when a hill comes too close.</p>
-      </div>
-
-      <label class="row">Take off from
-        <select id="s-takeoff">
-          <option value="start">the green start point of the route</option>
-          <option value="here">where I am now (location on)</option>
-        </select>
-      </label>
-      <div class="grid2 common">
-        <label>Speed (m/s)<input id="r-speed" type="number" min="1" max="15" step="0.5" /></label>
-        <label>Battery budget (min)<input id="r-battery" type="number" min="1" step="1" /></label>
-        <label>Max waypoints<input id="r-maxwp" type="number" min="2" step="1" /></label>
-      </div>
-    </section>
-
-    <section class="card" id="sec-tile">
-      <h2>TILE</h2>
-      <button id="t-next" class="primary big" type="button">Next tile</button>
-      <p class="hint">Or tap any tile on the map.</p>
+    <section class="card" id="sec-flight">
+      <h2>FLIGHT</h2>
+      <p id="f-empty" class="hint">Pick a tile or an area flight on the map to see its route here.</p>
       <div id="t-info" class="info" hidden>
         <div class="tile-title"><span id="t-label"></span><span id="t-status" class="pill"></span></div>
         <div id="t-cover" class="cover" hidden>
@@ -166,59 +129,144 @@
         <ul id="t-warn" class="warn"></ul>
         <div class="btns">
           <button id="t-kmz" class="primary" type="button">Download KMZ</button>
-          <button id="t-kml" type="button">KML preview</button>
-        </div>
-        <div class="btns">
           <button id="t-done" type="button">Mark flown</button>
         </div>
+        <details id="t-more" class="more">
+          <summary id="t-more-sum">Details</summary>
+          <dl id="t-stats-more"></dl>
+          <ul id="t-notes" class="warn"></ul>
+          <button id="t-kml" type="button" class="linkbtn">KML preview (Google Earth)</button>
+        </details>
       </div>
-      <p id="t-progress" class="note"></p>
+    </section>
+
+    <section class="card" id="sec-route">
+      <h2>FLIGHT SETTINGS</h2>
+      <label class="row">Pattern
+        <select id="r-pattern">
+          <option value="streets">Streets: along every street, plus garden lines</option>
+          <option value="grid">Grid: back-and-forth lines</option>
+        </select>
+      </label>
+
+      <div id="opts-streets">
+        <div class="grid2">
+          <label>Height over streets (m)<input id="s-height" type="number" min="5" max="120" step="1" /></label>
+          <label>Garden line height (m)<input id="s-garden-h" type="number" min="10" max="120" step="1" /></label>
+        </div>
+        <label class="check"><input id="s-gardens" type="checkbox" /> Garden lines (for the backs of the houses)</label>
+      </div>
+
+      <div id="opts-grid" hidden>
+        <div class="grid2">
+          <label><span id="r-alt-label">Height over lowest ground (m)</span><input id="r-alt" type="number" min="5" max="500" step="1" /></label>
+          <label>Line spacing (m)<input id="r-spacing" type="number" min="2" step="1" /></label>
+        </div>
+      </div>
+
+      <div class="grid2 common">
+        <label>Speed (m/s)<input id="r-speed" type="number" min="1" max="15" step="0.5" /></label>
+        <label>Battery (min)<input id="r-battery" type="number" min="1" step="1" /></label>
+      </div>
+
+      <details class="more">
+        <summary>More settings</summary>
+        <div class="opts-streets-more">
+          <div class="grid2">
+            <label>Typical house height (m)<input id="s-house" type="number" min="3" max="60" step="1" /></label>
+            <label>Clearance over roofs (m)<input id="s-clear" type="number" min="1" max="30" step="1" /></label>
+            <label>Roof check distance (m)<input id="s-roofdist" type="number" min="0" max="50" step="1" /></label>
+          </div>
+          <label class="check"><input id="s-main" type="checkbox" /> Main roads</label>
+          <label class="check"><input id="s-service" type="checkbox" /> Service roads (driveways, car parks)</label>
+          <label class="check"><input id="s-ped" type="checkbox" /> Pedestrian streets and squares (often crowded)</label>
+          <label class="check"><input id="s-terrain" type="checkbox" /> Follow the ground (elevation data)</label>
+          <p class="hint">Houses with no known height count as the typical height. The route rises over any house
+            within the check distance, plus the clearance.</p>
+        </div>
+        <div class="opts-grid-more">
+          <div class="grid2">
+            <label>Edge overlap (m)<input id="r-margin" type="number" min="0" step="1" /></label>
+          </div>
+          <label class="row">Lines
+            <select id="r-dir">
+              <option value="auto">along the longer side</option>
+              <option value="ew">east – west</option>
+              <option value="ns">north – south</option>
+            </select>
+          </label>
+          <label class="row">Height measured from
+            <select id="r-ref">
+              <option value="lowest">the lowest ground (elevation data)</option>
+              <option value="takeoff">the take-off spot</option>
+            </select>
+          </label>
+          <label class="check"><input id="r-cross" type="checkbox" /> Crosshatch (second pass at 90°)</label>
+        </div>
+        <label class="row">Take off from
+          <select id="s-takeoff">
+            <option value="start">the green start point of the route</option>
+            <option value="here">where I am now (location on)</option>
+          </select>
+        </label>
+        <div class="grid2">
+          <label>Max waypoints<input id="r-maxwp" type="number" min="2" step="1" /></label>
+        </div>
+        <p class="hint">Heights in DJI Fly count from the take-off spot, so take off where the route says.</p>
+      </details>
+    </section>
+
+    <section class="card" id="sec-template">
+      <h2>DJI FLY SETUP</h2>
+      <p class="hint">Needed once: DJI Fly only opens missions it made itself, so the app writes its routes
+        into one of yours.</p>
+      <input id="tpl-file" type="file" accept=".kmz,application/vnd.google-earth.kmz,application/zip" />
+      <div id="tpl-info" class="info" hidden></div>
+      <button id="tpl-clear" type="button" hidden>Remove template</button>
+      <details class="more" open>
+        <summary>How?</summary>
+        <ol class="steps">
+          <li>In DJI Fly, make a waypoint mission with 2 points anywhere and save it.</li>
+          <li>Connect the controller to the PC by USB. Open
+            <code>Android/data/dji.go.v5/files/waypoint/</code>. The newest folder holds your mission
+            <code>.kmz</code>.</li>
+          <li>Load that <code>.kmz</code> above.</li>
+          <li>For each flight: Download KMZ (it keeps the same name) and copy it back over the old one.
+            Restart DJI Fly, open the mission and check the route before you press Go.</li>
+        </ol>
+      </details>
     </section>
 
     <section class="card" id="sec-data">
-      <h2>PROJECT &amp; HISTORY</h2>
-      <label class="row">Project / template name<input id="d-name" type="text" maxlength="80" /></label>
+      <h2>SAVE &amp; SHARE</h2>
+      <p class="hint">Your work is saved in this browser. Use a project file to back it up or share it.</p>
+      <label class="row">Project name<input id="d-name" type="text" maxlength="80" /></label>
       <div class="btns files">
         <button id="d-save" type="button" class="primary">Save project file</button>
         <label class="filebtn">Open project<input id="d-open" type="file" accept=".json,application/json" /></label>
         <label class="filebtn">Merge a project<input id="d-merge" type="file" accept=".json,application/json" /></label>
       </div>
-      <p class="hint">A project file holds everything: your areas, flown tiles and flights, grids, settings and
-        this history. Send it to others. <b>Open</b> replaces your data with the file (yours is backed up
-        first). <b>Merge</b> adds theirs to yours and loses nothing. Your DJI Fly template stays on this device.</p>
-      <div class="btns files">
-        <button id="d-geojson" type="button">Areas as GeoJSON</button>
-        <button id="d-kml" type="button">Areas as KML</button>
-        <label class="filebtn">Import shapes<input id="d-shapes" type="file" accept=".geojson,.json,.kml,application/geo+json,application/vnd.google-earth.kml+xml" /></label>
-      </div>
-      <p class="hint">Shapes open in Google Earth, QGIS and most map apps. Import takes polygons from GeoJSON or KML
-        (outer edge only) and adds each as an area.</p>
       <button id="d-undo" type="button" hidden></button>
-      <h3 class="sub">History</h3>
-      <ol id="d-history" class="history"></ol>
-      <button id="d-more" type="button" class="linkbtn" hidden>Show all</button>
-    </section>
-
-    <section class="card" id="sec-template">
-      <h2>DJI FLY TEMPLATE</h2>
-      <p class="hint">DJI Fly only flies missions it made itself. Make a 2-waypoint mission on the
-        controller, copy its <code>.kmz</code> here once. The app then writes each tile's route into
-        that file, and you copy it back over the original.</p>
-      <input id="tpl-file" type="file" accept=".kmz,application/vnd.google-earth.kmz,application/zip" />
-      <div id="tpl-info" class="info" hidden></div>
-      <button id="tpl-clear" type="button" hidden>Remove template</button>
-      <details>
-        <summary>How to swap the mission on the controller</summary>
-        <ol class="steps">
-          <li>In DJI Fly, make a waypoint mission with 2 points anywhere and save it. No actions.</li>
-          <li>Connect the controller to the PC by USB. Open
-            <code>Android/data/dji.go.v5/files/waypoint/</code>. The newest folder is your mission,
-            with <code>&lt;same-name&gt;.kmz</code> inside.</li>
-          <li>Copy that <code>.kmz</code> here (Load template above).</li>
-          <li>Pick a tile, Download KMZ. It keeps the same file name.</li>
-          <li>Copy it back into the same folder, replacing the old one. Restart DJI Fly and open the mission.</li>
-          <li>Check the route on the controller map before you press Go.</li>
-        </ol>
+      <details class="more">
+        <summary>What do Open and Merge do?</summary>
+        <p class="hint">A project file holds your areas, flown tiles and flights, grids, settings and history.
+          <b>Open</b> replaces your data with the file (yours is backed up first, and Undo brings it back).
+          <b>Merge</b> adds someone else's file to yours and loses nothing. Your DJI Fly setup stays on this device.</p>
+      </details>
+      <details class="more">
+        <summary>Map files (GeoJSON, KML)</summary>
+        <div class="btns files">
+          <button id="d-geojson" type="button">Areas as GeoJSON</button>
+          <button id="d-kml" type="button">Areas as KML</button>
+          <label class="filebtn">Import shapes<input id="d-shapes" type="file" accept=".geojson,.json,.kml,application/geo+json,application/vnd.google-earth.kml+xml" /></label>
+        </div>
+        <p class="hint">For Google Earth, QGIS and other map apps. Imported polygons become areas;
+          KML folders become categories.</p>
+      </details>
+      <details id="d-hist" class="more">
+        <summary id="d-hist-sum">History</summary>
+        <ol id="d-history" class="history"></ol>
+        <button id="d-more" type="button" class="linkbtn" hidden>Show all</button>
       </details>
     </section>
 
