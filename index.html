@@ -49,13 +49,14 @@
 
     <section class="card" id="sec-area">
       <h2>CUSTOM AREA</h2>
-      <p class="hint">Draw any shape on the map. It is planned as one flight, or cut into as few flights as your battery needs.</p>
+      <p class="hint">Draw any shape on the map. It is planned as one flight, or cut into as few flights as your battery needs. Every area you draw is kept here.</p>
+      <div id="a-list" class="alist"></div>
       <div class="btns">
         <button id="a-draw" type="button">Draw area</button>
         <button id="a-undo" type="button" hidden>Undo point</button>
         <button id="a-finish" type="button" class="primary" hidden>Close shape</button>
         <button id="a-cancel" type="button" hidden>Cancel</button>
-        <button id="a-clear" type="button" hidden>Delete area</button>
+        <button id="a-clear" type="button" hidden>Delete this area</button>
       </div>
       <p id="a-note" class="note"></p>
       <div id="a-flights" class="chips"></div>
@@ -154,6 +155,30 @@
       <p id="t-progress" class="note"></p>
     </section>
 
+    <section class="card" id="sec-data">
+      <h2>PROJECT &amp; HISTORY</h2>
+      <label class="row">Project / template name<input id="d-name" type="text" maxlength="80" /></label>
+      <div class="btns files">
+        <button id="d-save" type="button" class="primary">Save project file</button>
+        <label class="filebtn">Open project<input id="d-open" type="file" accept=".json,application/json" /></label>
+        <label class="filebtn">Merge a project<input id="d-merge" type="file" accept=".json,application/json" /></label>
+      </div>
+      <p class="hint">A project file holds everything: your areas, flown tiles and flights, grids, settings and
+        this history. Send it to others. <b>Open</b> replaces your data with the file (yours is backed up
+        first). <b>Merge</b> adds theirs to yours and loses nothing. Your DJI Fly template stays on this device.</p>
+      <div class="btns files">
+        <button id="d-geojson" type="button">Areas as GeoJSON</button>
+        <button id="d-kml" type="button">Areas as KML</button>
+        <label class="filebtn">Import shapes<input id="d-shapes" type="file" accept=".geojson,.json,.kml,application/geo+json,application/vnd.google-earth.kml+xml" /></label>
+      </div>
+      <p class="hint">Shapes open in Google Earth, QGIS and most map apps. Import takes polygons from GeoJSON or KML
+        (outer edge only) and adds each as an area.</p>
+      <button id="d-undo" type="button" hidden></button>
+      <h3 class="sub">History</h3>
+      <ol id="d-history" class="history"></ol>
+      <button id="d-more" type="button" class="linkbtn" hidden>Show all</button>
+    </section>
+
     <section class="card" id="sec-template">
       <h2>DJI FLY TEMPLATE</h2>
       <p class="hint">DJI Fly only flies missions it made itself. Make a 2-waypoint mission on the
@@ -177,10 +202,6 @@
       </details>
     </section>
 
-    <footer class="panel-foot">
-      <button id="io-export" type="button">Save progress</button>
-      <label class="filebtn">Load progress<input id="io-import" type="file" accept=".json" /></label>
-    </footer>
   </aside>
   <button id="panel-toggle" class="panel-toggle" aria-expanded="true" aria-controls="panel">Map</button>
 

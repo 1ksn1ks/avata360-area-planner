@@ -42,7 +42,7 @@ npm run build    # static site in dist/
 - **Next tile**: the nearest tile to the start point that is not marked flown. Repeating it
   grows outward ring by ring.
 - Flown tiles are kept per grid (start point + size + anchor + rotation). Changing the grid starts a new
-  list, and the old list comes back if you set the same grid again. **Save progress** writes
+  list, and the old list comes back if you set the same grid again. **Save project file** (Project & history card) writes
   everything to a JSON file.
 
 ## Custom area
@@ -59,6 +59,35 @@ into 2, 3, ... strips of equal area across its longer side until every strip's f
 to see its route, export it and mark it flown, just like a tile. The area and its flown marks
 are saved; changing the route settings plans it again (and resets the marks if the number of
 flights changes).
+
+**Every area you draw is kept** in the list in the Custom area card, with its size and how many
+of its flights are flown. Tap a row (or the dashed outline on the map) to open that area; tap its
+name to rename it. **Delete this area** removes the open one; it goes to the trash, and
+**Restore** in the history brings it back.
+
+## Project & history
+
+Everything is saved in this browser as you work. The **Project & history** card is for keeping and
+sharing it:
+
+- **Project / template name**: the name used for the files you save.
+- **Save project file**: one `.json` file with all your areas, flown tiles and flights, every grid
+  you made, the route settings and the history. Send it to others, or keep it as a backup.
+- **Open project**: replace your data with a project file. Yours is backed up first, and **Undo**
+  brings it back. Old "Save progress" files open too.
+- **Merge a project**: add someone else's file to yours. Nothing of yours is lost: their areas
+  are added, flown tiles and flights are joined, and the histories are combined. Your
+  settings and grid stay. Areas you deleted stay deleted. **Undo** works here too.
+- **Areas as GeoJSON / KML**: the outlines for Google Earth, QGIS and most map apps. GeoJSON
+  also includes the flown tiles of the current grid.
+- **Import shapes**: polygons from a GeoJSON or KML file, each added as an area (outer edge
+  only, up to 50 at a time).
+- **History**: what was done and when: areas drawn, imported, renamed, deleted and restored;
+  flights and tiles marked flown; grids made; files opened and merged. Buttons on an entry
+  open that area, restore a deleted one, or bring back that grid. The last 2000 entries are kept.
+
+The DJI Fly template is not put in project files: it is your own mission file and stays on this
+device.
 
 ## Street route (default)
 

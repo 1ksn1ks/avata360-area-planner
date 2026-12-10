@@ -6,6 +6,7 @@ import { planRoute, ROUTE_DEFAULTS, fitGridSize, groundOfTile, levelOverLowest }
 import { planStreetRoute, STREET_DEFAULTS, streetRotation } from './streets.js';
 import { loadMapData } from './osmdata.js';
 import { loadGround } from './elevation.js';
+import { migrate, logEvent, nextAreaName, checkRing, exportProject, readProject, mergeProjects, areasToGeoJSON, areasToKML, shapesFromText, newId } from './project.js';
 import { kmzFromTemplate, inspectTemplate, genericKmz, routeKml } from './wpml.js';
 
 const STORE = 'avata-tiles:v1';
@@ -35,7 +36,13 @@ const defaults = () => ({
   },
   done: {}, // gridKey -> [tile ids]
   showGrid: true, // the grid tiles on the map (hide them to work with a drawn area)
-  area: null, // a drawn area: { ring: [[lon, lat], ...], flights, done: [flight numbers] }
+  // drawn areas, all kept: { id, name, ring: [[lon, lat], ...], flights, done: [flight numbers], areaM2, created, updated }
+  areas: [],
+  activeArea: null, // the id of the area being planned
+  trash: [], // deleted areas, restorable from the history
+  history: [], // { id, t, kind, text, data }: what was done, oldest first
+  grids: {}, // gridKey -> grid settings, for every grid made (to bring one back)
+  projectName: 'My project',
   selected: null, // a grid tile id, or 'area:N' for flight N of the drawn area
   view: null,
   template: null, // { name, b64 }
@@ -48,7 +55,7 @@ function load() {
       const d = defaults();
       // the old 40 m line spacing default becomes 100 m (the 360 camera sees far to the sides)
       if (s.route && (s.route.rev || 1) < 2 && s.route.spacing === 40) s.route.spacing = 100;
-      return { ...d, ...s, route: { ...d.route, ...(s.route || {}) }, done: s.done || {} };
+      return migrate({ ...d, ...s, route: { ...d.route, ...(s.route || {}) }, done: s.done || {} });
     }
   } catch {
     // fall through to defaults
@@ -56,6 +63,8 @@ function load() {
   return defaults();
 }
 let state = load();
+/** The drawn area being planned (one of the saved areas), or null. */
+const curArea = () => (state.activeArea && state.areas.find((a) => a.id === state.activeArea)) || null;
 const save = () => {
   try {
     localStorage.setItem(STORE, JSON.stringify(state));
@@ -103,7 +112,10 @@ function renderSummaries() {
     ? `Grid ${r.altitude} m ${r.groundRef === 'lowest' ? 'over lowest ground' : 'above take-off'} · ${r.spacing} m apart · ${r.speed} m/s · ${r.battery} min`
     : `Streets ${r.streetHeight} m${r.gardens ? ` + gardens ${r.gardenHeight} m` : ''} · ${r.speed} m/s · ${r.battery} min`);
   sum('sec-template', state.template ? state.template.name : 'none loaded');
-  sum('sec-area', !state.area ? 'none' : areaPlan && areaPlan.ok ? `${fmtHa(areaPlan.areaM2)} · ${areaPlan.pieces.length === 1 ? '1 flight' : `${areaPlan.pieces.length} flights`}` : fmtHa(state.area.areaM2 || 0));
+  const ca = curArea();
+  const nA = state.areas.length;
+  sum('sec-area', !nA ? 'none' : `${nA} saved${ca ? ` · ${ca.name}${areaPlan && areaPlan.ok ? ` · ${areaPlan.pieces.length === 1 ? '1 flight' : `${areaPlan.pieces.length} flights`}` : ''}` : ''}`);
+  sum('sec-data', `${state.projectName || 'My project'} · ${state.history.length} event${state.history.length === 1 ? '' : 's'}`);
 }
 
 // rotation 0 keeps the old key, so progress saved before rotation existed still matches
@@ -125,7 +137,7 @@ function selectedTile() {
 }
 
 function isFlown(id) {
-  if (isAreaId(id)) return !!state.area && state.area.done.includes(areaNum(id));
+  if (isAreaId(id)) return !!curArea() && curArea().done.includes(areaNum(id));
   return doneSet().has(id);
 }
 
@@ -169,6 +181,14 @@ function bytesToB64(bytes) {
 
 // ---------- map ----------
 const { map, geolocate, maplibregl } = createGlobe('map', state.view);
+// no saved map position (e.g. a project file just opened): show the open area, or the grid
+if (!state.view) {
+  map.once('load', () => {
+    const a = curArea();
+    if (a) fitTile(ringBounds(a.ring));
+    else if (state.grid) map.jumpTo({ center: [state.grid.lon, state.grid.lat], zoom: 15 });
+  });
+}
 let startMarker = null;
 let picking = false;
 
@@ -371,12 +391,17 @@ map.on('load', () => {
     id: 'area-fill', type: 'fill', source: 'area',
     paint: {
       'fill-color': ['case', ['get', 'flown'], '#3ecf8e', '#b47cff'],
-      'fill-opacity': ['case', ['get', 'selected'], 0.2, 0.08],
+      'fill-opacity': ['case', ['get', 'selected'], 0.2, ['==', ['get', 'other'], true], 0.04, 0.08],
     },
   });
   map.addLayer({
-    id: 'area-line', type: 'line', source: 'area',
+    id: 'area-line', type: 'line', source: 'area', filter: ['!=', ['get', 'other'], true],
     paint: { 'line-color': ['case', ['get', 'flown'], '#3ecf8e', '#b47cff'], 'line-width': ['case', ['get', 'selected'], 3, 1.5] },
+  });
+  // the other saved areas: dashed and faint (tap one to open it)
+  map.addLayer({
+    id: 'area-others-line', type: 'line', source: 'area', filter: ['==', ['get', 'other'], true],
+    paint: { 'line-color': ['case', ['get', 'flown'], '#3ecf8e', '#b47cff'], 'line-width': 1.5, 'line-opacity': 0.6, 'line-dasharray': [3, 2] },
   });
   map.addLayer({
     id: 'area-label', type: 'symbol', source: 'area-labels', minzoom: 12,
@@ -476,6 +501,12 @@ map.on('click', (e) => {
     const q = areaPlan.plane.toXY(e.lngLat.lng, e.lngLat.lat);
     const n = areaPlan.pieces.findIndex((p) => pointInRing(q, p.area.ring));
     if (n >= 0) return selectTile(`area:${n + 1}`, false);
+  }
+  // another saved area: open it
+  for (const o of state.areas) {
+    if (o.id === state.activeArea) continue;
+    const plane = areaPlane(o.ring);
+    if (pointInRing(plane.toXY(e.lngLat.lng, e.lngLat.lat), o.ring.map(([lon, lat]) => plane.toXY(lon, lat)))) return openArea(o.id, false);
   }
   if (!grid || state.showGrid === false) return;
   const t = grid.tileAt(e.lngLat.lat, e.lngLat.lng);
@@ -757,10 +788,32 @@ $('g-apply').addEventListener('click', () => {
     const changed = prev && gridKey(prev) !== gridKey(state.grid);
     if (!(changed && (state.done[gridKey(prev)] || []).length)) toast('Grid ready. Press Next tile.');
     announceGrid(prev);
+    const key = gridKey(state.grid);
+    if (!prev || gridKey(prev) !== key) {
+      state.grids[key] = { ...state.grid };
+      const rot = foldRotation(state.grid.rotation);
+      logEvent(state, 'grid', `Made a ${state.grid.size} m grid at ${state.grid.lat.toFixed(5)}, ${state.grid.lon.toFixed(5)}${rot ? `, turned ${rot}°` : ''}`, { grid: key });
+      save();
+      renderData();
+    }
     const t = grid.tile(0, 0);
     if (t) fitTile(t);
   }
 });
+
+/** Bring back a grid from the history: same start point, size, anchor, limit and rotation. */
+function useGrid(key) {
+  const g = state.grids[key];
+  if (!g) return toast('That grid is not saved.', true);
+  $('g-lat').value = g.lat;
+  $('g-lon').value = g.lon;
+  $('g-size').value = g.size;
+  $('g-anchor').value = g.anchor;
+  $('g-limit').value = g.limit || 0;
+  showRotation(foldRotation(g.rotation || 0));
+  $('g-apply').click();
+  setShowGrid(true);
+}
 
 // Rotation: the slider turns the grid live once there is one.
 function showRotation(v) {
@@ -1096,13 +1149,19 @@ $('t-next').addEventListener('click', () => {
 
 $('t-done').addEventListener('click', () => {
   if (isAreaId(state.selected)) {
-    if (!state.area) return;
+    if (!curArea()) return;
     const n = areaNum(state.selected);
-    const done = new Set(state.area.done);
-    if (done.has(n)) done.delete(n);
+    const a = curArea();
+    const done = new Set(a.done);
+    const was = done.has(n);
+    if (was) done.delete(n);
     else done.add(n);
-    state.area.done = [...done].sort((a, b) => a - b);
+    a.done = [...done].sort((x, y) => x - y);
+    a.updated = new Date().toISOString();
+    const what = a.flights > 1 ? `${a.name}, flight ${n} of ${a.flights}` : a.name;
+    logEvent(state, was ? 'unflown' : 'flown', `${was ? 'Unmarked' : 'Flew'} ${what}`, { area: a.id, flight: n });
     save();
+    renderData();
     drawArea();
     renderAreaCard();
     refreshRoute();
@@ -1111,10 +1170,15 @@ $('t-done').addEventListener('click', () => {
   if (!grid || !state.selected) return;
   const key = gridKey(state.grid);
   const set = doneSet();
-  if (set.has(state.selected)) set.delete(state.selected);
+  const was = set.has(state.selected);
+  if (was) set.delete(state.selected);
   else set.add(state.selected);
   state.done[key] = [...set];
+  const tl = grid.tileById(state.selected);
+  state.grids[key] = { ...state.grid };
+  logEvent(state, was ? 'unflown' : 'flown', `${was ? 'Unmarked' : 'Flew'} tile ${tl ? tl.label : state.selected} (${state.grid.size} m grid)`, { grid: key, tile: state.selected });
   save();
+  renderData();
   gridNote();
   drawTiles();
   refreshRoute();
@@ -1155,13 +1219,13 @@ let areaPlan = null; // { key, ok, pieces, routes, data, areaM2, fits, note, err
 let areaJob = null; // { key, promise } while planning
 
 function areaKey() {
-  if (!state.area) return null;
+  if (!curArea()) return null;
   const here = state.route.takeoff === 'here' && userLoc;
-  return JSON.stringify([state.area.ring, state.route, templateFliesThrough(), here ? userLoc : null]);
+  return JSON.stringify([curArea().ring, state.route, templateFliesThrough(), here ? userLoc : null]);
 }
 
 async function computeArea(key) {
-  const ring = state.area.ring;
+  const ring = curArea().ring;
   const lats = ring.map((q) => q[1]);
   const lons = ring.map((q) => q[0]);
   const box = { south: Math.min(...lats), north: Math.max(...lats), west: Math.min(...lons), east: Math.max(...lons) };
@@ -1213,11 +1277,13 @@ async function ensureAreaPlan() {
   if (!areaPlan || areaPlan.key !== key) {
     areaPlan = res;
     if (res.ok) {
-      state.area.areaM2 = res.areaM2;
+      curArea().areaM2 = res.areaM2;
       // a different number of flights: the old flown marks no longer match
-      if (state.area.flights !== res.pieces.length) {
-        state.area.flights = res.pieces.length;
-        state.area.done = [];
+      if (curArea().flights !== res.pieces.length) {
+        const a = curArea();
+        if (a.done.length) logEvent(state, 'area-split', `${a.name} is now ${res.pieces.length} flights (was ${a.flights}): its flown marks were reset`, { area: a.id, was: a.done });
+        a.flights = res.pieces.length;
+        a.done = [];
       }
       save();
     }
@@ -1229,7 +1295,7 @@ async function ensureAreaPlan() {
 
 async function refreshAreaRoute(token) {
   const placeholder = { id: state.selected, label: 'Area', area: true };
-  if (!state.area) {
+  if (!curArea()) {
     state.selected = null;
     return refreshRoute();
   }
@@ -1268,18 +1334,28 @@ function drawArea() {
   if (!src) return;
   const feats = [];
   const labels = [];
-  if (state.area) {
+  // the other saved areas: faint, with their names; tap one to open it
+  for (const o of state.areas) {
+    if (o.id === state.activeArea) continue;
+    const allFlown = o.flights > 0 && o.done.length >= o.flights;
+    feats.push({ type: 'Feature', properties: { selected: false, flown: allFlown, other: true }, geometry: { type: 'Polygon', coordinates: [[...o.ring, o.ring[0]]] } });
+    const b = ringBounds(o.ring);
+    labels.push({ type: 'Feature', properties: { label: o.name }, geometry: { type: 'Point', coordinates: [(b.west + b.east) / 2, (b.south + b.north) / 2] } });
+  }
+  if (curArea()) {
     if (areaPlan && areaPlan.ok && areaPlan.pieces.length) {
       const many = areaPlan.pieces.length > 1;
       areaPlan.pieces.forEach((t, i) => {
         const id = `area:${i + 1}`;
         const props = { selected: state.selected === id, flown: isFlown(id) };
         feats.push({ type: 'Feature', properties: props, geometry: { type: 'Polygon', coordinates: [[...t.corners, t.corners[0]]] } });
-        labels.push({ type: 'Feature', properties: { label: many ? `Flight ${i + 1}` : 'Area' }, geometry: { type: 'Point', coordinates: [t.center.lon, t.center.lat] } });
+        labels.push({ type: 'Feature', properties: { label: many ? `${curArea().name} · ${i + 1}` : curArea().name }, geometry: { type: 'Point', coordinates: [t.center.lon, t.center.lat] } });
       });
     } else {
-      const ring = state.area.ring;
-      feats.push({ type: 'Feature', properties: { selected: false, flown: false }, geometry: { type: 'Polygon', coordinates: [[...ring, ring[0]]] } });
+      const ca = curArea();
+      const ring = ca.ring;
+      feats.push({ type: 'Feature', properties: { selected: false, flown: ca.flights > 0 && ca.done.length >= ca.flights }, geometry: { type: 'Polygon', coordinates: [[...ring, ring[0]]] } });
+      labels.push({ type: 'Feature', properties: { label: ca.name }, geometry: { type: 'Point', coordinates: [(ringBounds(ring).west + ringBounds(ring).east) / 2, (ringBounds(ring).south + ringBounds(ring).north) / 2] } });
     }
   }
   src.setData({ type: 'FeatureCollection', features: feats });
@@ -1301,7 +1377,7 @@ function drawDraft() {
 }
 
 function renderAreaCard(busy = null) {
-  const a = state.area;
+  const a = curArea();
   const d = !!drawing;
   $('a-draw').hidden = d;
   $('a-draw').textContent = a ? 'Draw a new area' : 'Draw area';
@@ -1309,6 +1385,7 @@ function renderAreaCard(busy = null) {
   $('a-undo').disabled = !d || !drawing.pts.length;
   $('a-finish').disabled = !d || drawing.pts.length < 3;
   $('a-clear').hidden = d || !a;
+  renderAreaList();
   let note = '';
   if (d) {
     const n = drawing.pts.length;
@@ -1343,6 +1420,31 @@ function renderAreaCard(busy = null) {
     chips.appendChild(b);
   }
   renderSummaries();
+}
+
+function renderAreaList() {
+  const list = $('a-list');
+  if (list.contains(document.activeElement)) return; // don't disturb a name being typed
+  list.innerHTML = '';
+  for (const a of state.areas) {
+    const row = document.createElement('div');
+    row.className = 'arow' + (a.id === state.activeArea ? ' active' : '');
+    const name = document.createElement('input');
+    name.type = 'text';
+    name.value = a.name;
+    name.maxLength = 80;
+    name.title = 'Rename';
+    name.addEventListener('click', (e) => e.stopPropagation());
+    name.addEventListener('change', () => renameArea(a.id, name.value));
+    name.addEventListener('keydown', (e) => { if (e.key === 'Enter') name.blur(); });
+    const meta = document.createElement('span');
+    const allFlown = a.flights > 0 && a.done.length >= a.flights;
+    meta.className = 'ameta' + (allFlown ? ' flown' : '');
+    meta.textContent = `${fmtHa(a.areaM2 || 0)}${a.flights ? ` · ${a.done.length}/${a.flights} flown` : ''}`;
+    row.append(name, meta);
+    row.addEventListener('click', () => openArea(a.id));
+    list.appendChild(row);
+  }
 }
 
 function startDrawing() {
@@ -1388,17 +1490,81 @@ function finishDrawing() {
   const m2 = Math.abs(ringArea(xy));
   if (m2 < 400) return toast('That area is too small to plan.', true);
   stopDrawing();
-  state.area = { ring, flights: 0, done: [], areaM2: m2 };
-  areaPlan = null;
+  addArea(ring, m2);
+}
+
+/** Save a new area (all areas are kept) and open it. */
+function addArea(ring, m2, name = null, how = 'Drew') {
+  const t = new Date().toISOString();
+  const a = { id: newId(), name: name || nextAreaName(state), ring, flights: 0, done: [], areaM2: m2, created: t, updated: t };
+  state.areas.push(a);
+  logEvent(state, 'area-add', `${how} ${a.name} (${fmtHa(m2)})`, { area: a.id });
+  openArea(a.id);
+  renderData();
+  return a;
+}
+
+const ringBounds = (ring) => {
+  const lats = ring.map((q) => q[1]);
+  const lons = ring.map((q) => q[0]);
+  return { south: Math.min(...lats), north: Math.max(...lats), west: Math.min(...lons), east: Math.max(...lons) };
+};
+
+/** Make a saved area the one being planned, and show it. */
+function openArea(id, fit = true) {
+  const a = state.areas.find((x) => x.id === id);
+  if (!a) return;
+  if (state.activeArea !== id) areaPlan = null;
+  state.activeArea = id;
   save();
   drawArea();
   selectTile('area:1', false);
-  ensureAreaPlan().then((plan) => {
-    if (!plan || !plan.ok) return;
-    const lats = ring.map((q) => q[1]);
-    const lons = ring.map((q) => q[0]);
-    fitTile({ south: Math.min(...lats), north: Math.max(...lats), west: Math.min(...lons), east: Math.max(...lons) });
-  });
+  if (fit) fitTile(ringBounds(a.ring));
+}
+
+/** Delete an area: it goes to the trash and can be restored from the history. */
+function deleteArea(id) {
+  const a = state.areas.find((x) => x.id === id);
+  if (!a) return;
+  const flown = a.done.length;
+  if (flown && !confirm(`Delete ${a.name}? ${flown} of its flights are marked flown. You can restore it from the history.`)) return;
+  state.areas = state.areas.filter((x) => x.id !== id);
+  state.trash.push({ ...a, deleted: new Date().toISOString() });
+  logEvent(state, 'area-delete', `Deleted ${a.name}`, { area: a.id });
+  if (state.activeArea === id) {
+    state.activeArea = null;
+    areaPlan = null;
+    if (isAreaId(state.selected)) state.selected = null;
+  }
+  save();
+  drawArea();
+  renderAreaCard();
+  renderData();
+  refreshRoute();
+}
+
+function restoreArea(id) {
+  const a = state.trash.find((x) => x.id === id);
+  if (!a) return toast('That area is no longer in the trash.', true);
+  state.trash = state.trash.filter((x) => x.id !== id);
+  const { deleted, ...back } = a;
+  state.areas.push(back);
+  logEvent(state, 'area-restore', `Restored ${a.name}`, { area: a.id });
+  openArea(a.id);
+  renderData();
+}
+
+function renameArea(id, name) {
+  const a = state.areas.find((x) => x.id === id);
+  const n = name.trim().slice(0, 80);
+  if (!a || !n || n === a.name) return;
+  logEvent(state, 'area-rename', `Renamed ${a.name} to ${n}`, { area: a.id });
+  a.name = n;
+  a.updated = new Date().toISOString();
+  save();
+  drawArea();
+  renderAreaCard();
+  renderData();
 }
 
 $('a-draw').addEventListener('click', startDrawing);
@@ -1411,16 +1577,7 @@ $('a-undo').addEventListener('click', () => {
   renderAreaCard();
 });
 $('a-clear').addEventListener('click', () => {
-  if (!state.area) return;
-  const flown = state.area.done.length;
-  if (flown && !confirm(`Delete the area? ${flown} of its flights are marked flown.`)) return;
-  state.area = null;
-  areaPlan = null;
-  if (isAreaId(state.selected)) state.selected = null;
-  save();
-  drawArea();
-  renderAreaCard();
-  refreshRoute();
+  if (curArea()) deleteArea(curArea().id);
 });
 map.on('mousemove', (e) => {
   if (!drawing) return;
@@ -1559,24 +1716,182 @@ $('tpl-clear').addEventListener('click', () => {
   refreshRoute();
 });
 
-// ---------- progress file ----------
-$('io-export').addEventListener('click', () => {
-  download(`avata-tiles-${new Date().toISOString().slice(0, 10)}.json`, JSON.stringify(state, null, 2), 'application/json');
+// ---------- project files, shapes, history ----------
+const BACKUP = 'avata-tiles:backup'; // the data from before the last open / merge
+const FLASH = 'avata-tiles:flash'; // a message to show after a reload
+const slug = (x) => String(x).toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'avata-tiles';
+const stamp = () => new Date().toISOString().slice(0, 10);
+let historyAll = false;
+
+function renderData() {
+  if (document.activeElement !== $('d-name')) $('d-name').value = state.projectName || '';
+  let backup = null;
+  try {
+    backup = JSON.parse(localStorage.getItem(BACKUP));
+  } catch {}
+  $('d-undo').hidden = !backup;
+  if (backup) $('d-undo').textContent = `Undo the ${backup.what} of ${new Date(backup.t).toLocaleString()} (bring back the data from before)`;
+  const list = $('d-history');
+  list.innerHTML = '';
+  const items = state.history.slice().reverse();
+  const shown = historyAll ? items : items.slice(0, 40);
+  const curKey = state.grid ? gridKey(state.grid) : null;
+  for (const e of shown) {
+    const li = document.createElement('li');
+    li.className = `k-${e.kind}`;
+    const when = new Date(e.t);
+    li.innerHTML = `<time datetime="${esc(e.t)}" title="${esc(when.toLocaleString())}">${esc(when.toLocaleDateString(undefined, { day: 'numeric', month: 'short' }))} ${esc(when.toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' }))}</time><span class="txt">${esc(e.text)}</span>`;
+    const d = e.data || {};
+    let action = null;
+    if (d.area && state.trash.some((a) => a.id === d.area) && e.kind === 'area-delete') action = ['Restore', () => restoreArea(d.area)];
+    else if (d.area && state.areas.some((a) => a.id === d.area) && state.activeArea !== d.area) action = ['Open', () => openArea(d.area)];
+    else if (d.grid && d.grid !== curKey && state.grids[d.grid]) action = ['Use grid', () => useGrid(d.grid)];
+    if (action) {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.textContent = action[0];
+      b.addEventListener('click', action[1]);
+      li.appendChild(b);
+    }
+    list.appendChild(li);
+  }
+  $('d-more').hidden = items.length <= 40;
+  $('d-more').textContent = historyAll ? 'Show the latest 40' : `Show all ${items.length}`;
+  renderSummaries();
+}
+
+$('d-more').addEventListener('click', () => {
+  historyAll = !historyAll;
+  renderData();
 });
-$('io-import').addEventListener('change', async (e) => {
+$('d-name').addEventListener('change', () => {
+  const n = $('d-name').value.trim().slice(0, 80);
+  if (!n || n === state.projectName) return renderData();
+  logEvent(state, 'project', `Renamed the project to ${n}`);
+  state.projectName = n;
+  save();
+  renderData();
+});
+
+$('d-save').addEventListener('click', () => {
+  const p = exportProject(state);
+  download(`${slug(p.name)}-${stamp()}.json`, JSON.stringify(p, null, 2), 'application/json');
+});
+
+async function readFileInput(e) {
   const file = e.target.files[0];
   e.target.value = '';
-  if (!file) return;
+  return file ? { name: file.name, text: await file.text() } : null;
+}
+
+function keepBackup(what) {
+  const { template, ...data } = state;
+  localStorage.setItem(BACKUP, JSON.stringify({ t: new Date().toISOString(), what, state: data }));
+}
+
+function reloadWith(message) {
+  sessionStorage.setItem(FLASH, message);
+  location.reload();
+}
+
+$('d-open').addEventListener('change', async (e) => {
+  const f = await readFileInput(e);
+  if (!f) return;
   try {
-    const s = JSON.parse(await file.text());
-    if (!s || typeof s !== 'object' || typeof s.done !== 'object') throw new Error('Not an Avata Tiles progress file.');
+    const obj = JSON.parse(f.text);
+    const data = readProject(obj);
+    const name = obj.name || data.projectName || f.name;
+    if (!confirm(`Open "${name}"? It replaces your areas, flown tiles, grid, settings and history. Yours are backed up first: "Undo" in Project & history brings them back.`)) return;
+    keepBackup('open');
     const d = defaults();
-    state = { ...d, ...s, route: { ...d.route, ...(s.route || {}) } };
+    const template = state.template;
+    state = migrate({ ...d, ...data, route: { ...d.route, ...(data.route || {}) }, done: data.done || {}, template });
+    if (obj.name) state.projectName = obj.name;
+    logEvent(state, 'open', `Opened the project file ${f.name}`);
     save();
-    location.reload();
+    reloadWith(`Opened "${state.projectName}".`);
   } catch (err) {
-    toast(err.message, true);
+    toast(err instanceof SyntaxError ? 'That file is not a project file (not JSON).' : err.message, true);
   }
+});
+
+$('d-merge').addEventListener('change', async (e) => {
+  const f = await readFileInput(e);
+  if (!f) return;
+  try {
+    const obj = JSON.parse(f.text);
+    const theirs = readProject(obj);
+    keepBackup('merge');
+    const res = mergeProjects(state, theirs);
+    const template = state.template;
+    state = { ...res.state, template };
+    const parts = [`${res.added} new area${res.added === 1 ? '' : 's'}`, `${res.updated} updated`, `${res.flownAdded} flown tile${res.flownAdded === 1 ? '' : 's'} added`];
+    logEvent(state, 'merge', `Merged ${obj.name ? `"${obj.name}"` : f.name}: ${parts.join(', ')}`);
+    save();
+    reloadWith(`Merged: ${parts.join(', ')}.`);
+  } catch (err) {
+    toast(err instanceof SyntaxError ? 'That file is not a project file (not JSON).' : err.message, true);
+  }
+});
+
+$('d-undo').addEventListener('click', () => {
+  let backup = null;
+  try {
+    backup = JSON.parse(localStorage.getItem(BACKUP));
+  } catch {}
+  if (!backup) return;
+  if (!confirm(`Bring back your data from before the ${backup.what}? What changed since then is lost (save a project file first to keep it).`)) return;
+  const d = defaults();
+  const template = state.template;
+  const data = migrate(backup.state);
+  state = migrate({ ...d, ...data, route: { ...d.route, ...(data.route || {}) }, template });
+  logEvent(state, 'undo', `Undid the ${backup.what} of ${new Date(backup.t).toLocaleString()}`);
+  localStorage.removeItem(BACKUP);
+  save();
+  reloadWith('Your data from before is back.');
+});
+
+$('d-geojson').addEventListener('click', () => {
+  // the drawn areas, plus the flown tiles of the current grid
+  const tiles = [];
+  if (grid) {
+    for (const id of doneSet()) {
+      const t = grid.tileById(id);
+      if (t && t.corners) tiles.push({ type: 'Feature', properties: { kind: 'tile', id, name: `Tile ${t.label}`, flown: true, size: state.grid.size }, geometry: { type: 'Polygon', coordinates: [[...t.corners, t.corners[0]].map((c) => [c[0], c[1]])] } });
+    }
+  }
+  if (!state.areas.length && !tiles.length) return toast('No areas or flown tiles to export yet.', true);
+  download(`${slug(state.projectName)}-areas-${stamp()}.geojson`, JSON.stringify(areasToGeoJSON(state.areas, tiles), null, 1), 'application/geo+json');
+});
+
+$('d-kml').addEventListener('click', () => {
+  if (!state.areas.length) return toast('No areas to export yet.', true);
+  download(`${slug(state.projectName)}-areas-${stamp()}.kml`, areasToKML(state.areas, state.projectName), 'application/vnd.google-earth.kml+xml');
+});
+
+$('d-shapes').addEventListener('change', async (e) => {
+  const f = await readFileInput(e);
+  if (!f) return;
+  let shapes;
+  try {
+    shapes = shapesFromText(f.text, f.name.replace(/\.[^.]+$/, ''));
+  } catch (err) {
+    return toast(err instanceof SyntaxError ? 'That file is not valid GeoJSON.' : err.message, true);
+  }
+  const bad = [];
+  let added = 0;
+  for (const sh of shapes.slice(0, 50)) {
+    try {
+      const { ring, areaM2 } = checkRing(sh.ring);
+      addArea(ring, areaM2, sh.name, 'Imported');
+      added++;
+    } catch (err) {
+      bad.push(`${sh.name}: ${err.message}`);
+    }
+  }
+  renderData();
+  if (shapes.length > 50) bad.push(`only the first 50 of ${shapes.length} shapes were taken`);
+  toast(`Imported ${added} area${added === 1 ? '' : 's'}.${bad.length ? ` Skipped: ${bad.join('; ')}` : ''}`, !added);
 });
 
 // ---------- panel ----------
@@ -1590,7 +1905,7 @@ $('panel-toggle').addEventListener('click', () => {
 setupCards();
 // the phone layout's Map/Plan button sits just above the panel, whatever its height
 new ResizeObserver(() => document.documentElement.style.setProperty('--panel-h', `${$('panel').offsetHeight}px`)).observe($('panel'));
-for (const id of ['sec-route', 'sec-template', 'sec-area']) setCardOpen($(id), false);
+for (const id of ['sec-route', 'sec-template', 'sec-area', 'sec-data']) setCardOpen($(id), false);
 setCardOpen($('sec-grid'), !state.grid);
 setCardOpen($('sec-tile'), true);
 renderSummaries();
@@ -1607,3 +1922,13 @@ if (state.grid) {
   gridNote();
 }
 renderTemplate();
+if (state.grid && !state.grids[gridKey(state.grid)]) state.grids[gridKey(state.grid)] = { ...state.grid };
+renderAreaCard(); // the saved areas list, also when no flight is selected
+renderData();
+{
+  const flash = sessionStorage.getItem(FLASH);
+  if (flash) {
+    sessionStorage.removeItem(FLASH);
+    toast(flash);
+  }
+}

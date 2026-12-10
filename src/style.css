@@ -156,3 +156,30 @@ button:disabled { opacity: 0.45; cursor: default; }
 .maplibregl-ctrl button.grid-toggle.off { color: #b0b8c4; }
 .maplibregl-ctrl button.grid-toggle.off svg { opacity: 0.55; }
 #g-apply + label.check { margin-top: 10px; }
+
+/* saved areas */
+.alist { display: flex; flex-direction: column; gap: 4px; margin: 8px 0; }
+.alist:empty { display: none; }
+.arow { display: flex; align-items: center; gap: 8px; padding: 5px 8px; border: 1px solid var(--line); border-radius: 8px; cursor: pointer; }
+.arow:hover { border-color: rgba(255, 255, 255, 0.3); }
+.arow.active { border-color: #b47cff; background: rgba(180, 124, 255, 0.14); }
+.arow input { flex: 1; min-width: 0; padding: 3px 6px; background: transparent; border-color: transparent; }
+.arow input:hover, .arow input:focus { border-color: var(--line); background: rgba(255, 255, 255, 0.05); }
+.arow .ameta { color: var(--muted); font-size: 11px; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.arow .ameta.flown { color: var(--flown); }
+
+/* project & history */
+input[type="text"] { width: 100%; margin-top: 3px; }
+.btns.files > * { flex: 1; text-align: center; }
+h3.sub { margin: 12px 0 4px; font-size: 11px; letter-spacing: 0.12em; color: var(--muted); font-weight: 600; }
+.history { list-style: none; padding: 0; margin: 0; font-size: 12px; max-height: 260px; overflow-y: auto; }
+.history li { display: flex; gap: 8px; align-items: baseline; padding: 4px 0; border-top: 1px solid var(--line); }
+.history li:first-child { border-top: 0; }
+.history time { color: var(--muted); white-space: nowrap; font-variant-numeric: tabular-nums; font-size: 11px; }
+.history .txt { flex: 1; }
+.history li.k-flown .txt { color: var(--flown); }
+.history li.k-area-delete .txt { color: var(--warn); }
+.history button { padding: 2px 8px; font-size: 11px; }
+.history:empty::before { content: "Nothing yet. Drawing areas, marking flights flown and making grids show up here."; color: var(--muted); }
+.linkbtn { background: none; border: 0; color: var(--accent); padding: 4px 0; font-size: 12px; }
+#d-undo { width: 100%; margin-top: 4px; }
