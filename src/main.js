@@ -455,6 +455,56 @@ $('g-here').addEventListener('click', () => {
     { enableHighAccuracy: true, timeout: 15000 },
   );
 });
+// Try tile sizes around the start point and pick the biggest whose flights
+// fit the battery: fewer flights for the same area. Tested on the start tile
+// and its neighbours to the east, north and north-east.
+const FIT_SIZES = [150, 200, 250, 300, 350, 400, 500, 600];
+$('g-fit').addEventListener('click', async () => {
+  const lat = num('g-lat');
+  const lon = num('g-lon');
+  if ($('g-lat').value === '' || $('g-lon').value === '' || !Number.isFinite(lat) || !Number.isFinite(lon)) return toast('Set the start point first.', true);
+  if (state.route.pattern !== 'streets') return toast('Fitting is for the street route. Switch the pattern to streets.', true);
+  const budget = state.route.battery * 60;
+  const target = 0.9 * budget; // most tiles fit whole; the busiest ones drop a few garden lines
+  const btn = $('g-fit');
+  btn.disabled = true;
+  const tried = [];
+  try {
+    for (const size of FIT_SIZES) {
+      $('g-note').textContent = `Testing ${size} m tiles around the start point…`;
+      const g = makeGrid({ lat, lon, size, anchor: $('g-anchor').value });
+      const t0 = g.tileAt(lat, lon);
+      const sample = [t0, g.tile(t0.j, t0.i + 1), g.tile(t0.j + 1, t0.i), g.tile(t0.j + 1, t0.i + 1)].filter(Boolean);
+      let sum = 0;
+      let n = 0;
+      for (const t of sample) {
+        const data = await loadMapData(t, 80);
+        const r = planStreetRoute(t, data, { ...streetOpts(), takeoff: 'start', startNear: null, budgetSeconds: 0, coverage: false }, null);
+        if (r.waypoints.length) {
+          sum += r.seconds;
+          n++;
+        }
+      }
+      tried.push([size, n ? sum / n : 0]);
+      if (n && sum / n > target) break;
+    }
+  } catch (err) {
+    toast(`Could not load the map data: ${err.message}`, true);
+    gridNote();
+    btn.disabled = false;
+    return;
+  }
+  btn.disabled = false;
+  const list = tried.filter(([, m]) => m).map(([z, m]) => `${z} m: ${Math.round(m / 60)} min`).join(' · ');
+  const fit = tried.filter(([, m]) => m && m <= target).pop();
+  if (!fit) {
+    $('g-note').textContent = tried.some(([, m]) => m) ? `Even ${FIT_SIZES[0]} m tiles take longer than ${state.route.battery} min here (${list}). Raise the speed or turn off garden lines.` : 'No streets around the start point to test with.';
+    return;
+  }
+  $('g-size').value = fit[0];
+  $('g-note').textContent = `${fit[0]} m tiles fit your ${state.route.battery} min battery here: about ${Math.round(fit[1] / 60)} min per flight (${list}). Press Make grid to use it. Tiles you marked flown stay with the old tile size.`;
+});
+
 $('g-apply').addEventListener('click', () => {
   const cfg = { lat: num('g-lat'), lon: num('g-lon'), size: num('g-size'), anchor: $('g-anchor').value, limit: num('g-limit') };
   if ($('g-lat').value === '' || $('g-lon').value === '' || !Number.isFinite(cfg.lat) || !Number.isFinite(cfg.lon)) {
@@ -489,6 +539,21 @@ function selectTile(id, fit = true) {
   if (t && fit) fitTile(t);
 }
 
+// Does the drone fly through waypoints (curves) or stop at each? Read from the
+// DJI Fly template; the generic KMZ (no template) stops at each.
+let tplTurn = { key: null, through: false, mode: null };
+function templateFliesThrough() {
+  const key = state.template ? state.template.name + state.template.b64.length : null;
+  if (key !== tplTurn.key) {
+    let mode = null;
+    try {
+      mode = key ? inspectTemplate(b64ToBytes(state.template.b64)).turnMode : null;
+    } catch {}
+    tplTurn = { key, mode, through: !!mode && !/stop/i.test(mode) };
+  }
+  return tplTurn.through;
+}
+
 function streetOpts() {
   const r = state.route;
   const here = r.takeoff === 'here' && userLoc;
@@ -498,6 +563,10 @@ function streetOpts() {
     pedestrian: r.pedestrian, gardens: r.gardens, gardenHeight: r.gardenHeight, speed: r.speed,
     startNear: userLoc || (state.grid ? { lat: state.grid.lat, lon: state.grid.lon } : null),
     takeoff: here ? userLoc : 'start',
+    // a stop costs ~3 s (brake, accelerate); a curve through the point ~1 s
+    turnSeconds: templateFliesThrough() ? 1 : 3,
+    // fit the flight to the battery: garden lines are left out if needed
+    budgetSeconds: r.battery * 60,
   };
 }
 
@@ -622,15 +691,18 @@ function renderTileInfo(t, loading = null) {
       ['Lifted over', `${st.raisedBy} house${st.raisedBy === 1 ? '' : 's'}`],
       ['Ground', st.terrain ? `varies ${st.groundRange.toFixed(1)} m` : 'flat (assumed)'],
       ['Take off at', s.takeoff === 'here' && userLoc ? 'where you are now' : 'the green start point'],
-      ['Flight time (est.)', fmtT(r.seconds)],
+      ['Flight time (est.)', `${fmtT(r.seconds)} of your ${s.battery} min`],
     ];
+    if (r.dropped && r.dropped.lines) {
+      warn.push(['', `To fit ${s.battery} min, ${r.dropped.lines} short garden line${r.dropped.lines === 1 ? '' : 's'} (${fmtM(r.dropped.metres)}) were left out, so some backs of houses show yellow or red. Smaller tiles or more speed would keep them.`]);
+    }
     if (st.buildings && st.knownHeights / st.buildings < 0.5) {
       warn.push(['', `Only ${st.knownHeights} of ${st.buildings} houses have a known height. The rest count as ${s.houseHeight} m. Look for taller buildings on the map before flying.`]);
     }
     if (r.cover && r.cover.poor) {
       warn.push(['', `${r.cover.poor} house${r.cover.poor === 1 ? ' is' : 's are'} poorly seen (red). Usually backs of houses in a closed block, or tall houses hiding small ones.`]);
     }
-    if (st.transits) warn.push(['', `${st.transits} straight hop${st.transits === 1 ? '' : 's'} (dashed) between streets that do not connect, over houses.`]);
+    if (st.transits) warn.push(['', `${st.transits} straight hop${st.transits === 1 ? '' : 's'} (dashed) over houses, where that is shorter than flying back along a street.`]);
     if (st.altMax > 120) warn.push(['bad', `Up to ${st.altMax} m above take-off: over the 120 m limit in the EU and most countries.`]);
     if (routeNote) warn.push(['bad', routeNote]);
     if (s.takeoff === 'here') {
@@ -788,6 +860,7 @@ function renderTemplate() {
       <dt>Waypoints in it</dt><dd>${info.waypointCount}</dd>
       <dt>Height mode</dt><dd>${esc(info.heightMode ?? '—')}</dd>
       <dt>At the end</dt><dd>${esc(info.finishAction ?? '—')}</dd>
+      <dt>At waypoints</dt><dd>${info.turnMode ? (/stop/i.test(info.turnMode) ? 'stops at each (slower)' : 'flies through in curves') : '—'}</dd>
     </dl>`;
   } catch (err) {
     box.textContent = err.message;

@@ -222,3 +222,8 @@ test('generic KMZ has both files and one placemark per waypoint', () => {
     assert.ok(!xml.includes('droneInfo'));
   }
 });
+
+test('template inspection reads how the drone turns at waypoints', () => {
+  const route = planRoute(makeGrid({ ...ZG, size: 150 }).tile(2, 3), {});
+  assert.match(inspectTemplate(genericKmz(route, 8, { enumValue: '' })).turnMode, /Stop/);
+});

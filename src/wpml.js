@@ -79,6 +79,8 @@ export function inspectTemplate(bytes) {
     waypointCount: (text.match(PLACEMARK) || []).length,
     heightMode: readTag(text, 'wpml:heightMode') || readTag(text, 'wpml:executeHeightMode'),
     finishAction: readTag(text, 'wpml:finishAction'),
+    // how the drone turns at waypoints: "...Stop..." = stops at every one
+    turnMode: readTag(text, 'wpml:globalWaypointTurnMode') || readTag(text, 'wpml:waypointTurnMode'),
   };
 }
 

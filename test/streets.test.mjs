@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { makeGrid } from '../src/grid.js';
-import { planStreetRoute, localFrame, clipSegment, simplify } from '../src/streets.js';
+import { planStreetRoute, localFrame, clipSegment, simplify, buildStreetGraph, STREET_DEFAULTS } from '../src/streets.js';
 
 const ZG = { lat: 45.7845, lon: 15.9531 };
 const tile = makeGrid({ ...ZG, size: 200 }).tile(0, 0);
@@ -52,17 +52,21 @@ test('every street in the tile is flown, nothing outside it', () => {
   for (let s = -99; s <= 99; s += 3) {
     for (const p of [[s, -40], [s, 40], [-40, s], [40, s]]) assert.ok(distToRoute(p, pts) < 1.6, `street point ${p} not flown`);
   }
-  assert.equal(r.stats.transits, 0);
-  assert.ok(r.waypoints.every((w) => w.alt === 15));
-  // total street length is 4 x ~200 m = ~800 m; the Euler route repeats some
-  assert.ok(r.streetM >= 795 && r.streetM < 1400, `street length ${r.streetM}`);
+  // total street length is 4 x ~200 m = ~800 m; the 8 dead ends at the tile
+  // edge pair up by short hops over the corners rather than flying back
+  assert.ok(r.streetM >= 795 && r.streetM < 900, `street length ${r.streetM}`);
+  assert.ok(r.lengthM < 1250, `route length ${r.lengthM}`);
 });
 
-test('a plus sign repeats only one arm pair', () => {
+test('a plus sign: no street twice, one hop over a corner, the flight ends next to the start', () => {
   const roads = [road('minor', [-90, 0], [90, 0]), road('minor', [0, -90], [0, 90])];
   const r = planStreetRoute(tile, { roads, buildings: [] }, {}, null);
-  // 360 m of street, 4 dead ends: best is one extra 180 m
-  assert.ok(Math.abs(r.streetM - 540) < 2, `length ${r.streetM}`);
+  // 360 m of street, 4 dead ends: flying an arm back is 180 m, a hop between
+  // two arm ends over the corner is 127 m (+ the climb to hop height)
+  assert.ok(Math.abs(r.streetM - 360) < 2, `length ${r.streetM}`);
+  assert.equal(r.stats.transits, 1);
+  const pts = xyOf(r);
+  assert.ok(Math.hypot(pts[0][0] - pts[pts.length - 1][0], pts[0][1] - pts[pts.length - 1][1]) < 130, 'ends near the start');
 });
 
 test('streets that do not touch are joined by a straight hop', () => {
@@ -95,8 +99,11 @@ test('pedestrian streets only when asked; footways never', () => {
 
 test('a side street that stops just short of the main street still joins it', () => {
   const roads = [road('minor', [-90, 0], [90, 0]), road('minor', [0, 1.4], [0, 90])];
+  const g = buildStreetGraph(roads, F, STREET_DEFAULTS);
+  assert.equal(g.edges.length, 3, 'the side street is joined: the main street splits at it');
+  // fly out to one end, back to the junction, up the side street, home
   const r = planStreetRoute(tile, { roads, buildings: [] }, {});
-  assert.equal(r.stats.transits, 0);
+  assert.ok(r.streetM < 361, `street ${r.streetM}`);
 });
 
 test('a tall house beside the street lifts the route over it, only there', () => {

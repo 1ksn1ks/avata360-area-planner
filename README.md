@@ -52,9 +52,11 @@ only has to pass close to every side of every house.
   zoom 14). Residential streets are always included. Main roads, service roads (driveways, car
   parks) and pedestrian streets are options. Motorways, footpaths, tracks and tunnels are never
   included. Streets are cut at the tile edge, and the next tile picks them up.
-- **One flight covers every street** with as little doubling back as possible: dead ends are
-  flown out and back, and junctions are paired along the shortest extra distance. Streets that
-  don't connect inside the tile are joined by a straight hop, drawn dashed on the map.
+- **One flight covers every line** (streets and garden lines) with as little extra flying as
+  possible. Every loose end (a dead end, a garden line end, a T junction) is paired with
+  another, either by flying a street again or by a straight hop over the houses (dashed on the
+  map), whichever is shorter counting the climb to hop height. The pairs are then improved by
+  swapping partners. The take-off counts as a loose end too, so the flight ends near it.
 - **Houses**: every building outline within the roof check distance (default 10 m) of the
   route lifts it to that house's roof plus the clearance (default 3 m). Most houses have no
   height in OpenStreetMap: around Zagreb 1–31% do, depending on the area. Those count as the
@@ -83,6 +85,33 @@ get about 1.5–2.4 times longer.
 Not in the map data: trees, wires, lamp posts, cranes. Look along the streets before flying.
 For Zagreb, the city's ZG3D open data (data.zagreb.hr) has measured heights for every building.
 Loading it is a possible next step.
+
+## Getting the most out of one battery
+
+The **battery (min)** setting (default 15 min; DJI says up to 23 min for the Avata 360) is a
+hard budget:
+
+- **Each tile is fitted to it.** If the flight would be longer, garden lines are left out,
+  shortest first. A short line costs nearly as much to reach as a long one, so it sees the least
+  per minute. The longest left-out lines are then put back while they still fit. Streets are
+  never left out. The panel says what was dropped.
+- **Fit to battery** (next to the tile size) tries tile sizes around the start point and picks
+  the biggest whose flights take at most 90% of the battery on average. Fewer, bigger tiles
+  mean fewer flights for the same area.
+- **Turns at waypoints** are timed from your DJI Fly template: about 1 s for flying through in
+  curves, 3 s where the drone stops at each waypoint (and for the generic KMZ). DJI Fly's own
+  waypoints are reported to fly curves.
+
+Measured around Zagreb at 6 m/s:
+
+| | stops at each waypoint | flies through |
+|---|---|---|
+| tile size that fits 15 min | 300 m (11–13 min) | 350 m (11–13 min) |
+| walls seen | 70–88% | 65–87% |
+| area per flight vs 250 m tiles | 1.4× | about 2× |
+
+Past that size, garden lines get dropped and coverage falls. More speed is the other lever: at
+6 m/s, flying is about two thirds of the time, and turns are the rest.
 
 ## Grid route
 

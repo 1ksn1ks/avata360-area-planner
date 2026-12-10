@@ -113,3 +113,27 @@ test('hill: the flight starts at the lowest street point, so no height is below 
   assert.ok(r.stats.aglMin >= 13.5 && r.stats.aglMin <= 15.6, `agl min ${r.stats.aglMin}`);
   assert.ok(r.stats.aglMax >= 29 && r.stats.aglMax <= 33.6, `agl max ${r.stats.aglMax}`);
 });
+
+test('battery budget: garden lines are left out, shortest first, until the flight fits', () => {
+  // three blocks side by side: three garden lines
+  const roads = [];
+  for (const y of [-120, -40, 40, 120]) roads.push(road([-100, y], [100, y]));
+  roads.push(road([-100, -120], [-100, 120]), road([100, -120], [100, 120]));
+  const buildings = [];
+  for (const y0 of [-120, -40, 40]) {
+    for (let x = -85; x < 85; x += 16) {
+      buildings.push(house(x, y0 + 7, x + 10, y0 + 17));
+      buildings.push(house(x, y0 + 63, x + 10, y0 + 73));
+    }
+  }
+  const data = { roads, buildings };
+  const full = planStreetRoute(tile, data, {});
+  assert.ok(full.stats.gardenLines >= 3, `garden lines ${full.stats.gardenLines}`);
+  assert.equal(planStreetRoute(tile, data, { budgetSeconds: full.seconds + 1 }).dropped, null, 'fits: nothing left out');
+  const budget = full.seconds - 30;
+  const fit = planStreetRoute(tile, data, { budgetSeconds: budget });
+  assert.ok(fit.seconds <= budget, `${fit.seconds} > ${budget}`);
+  assert.ok(fit.dropped.lines >= 1 && fit.dropped.lines < full.stats.gardenLines, `dropped ${fit.dropped.lines}`);
+  assert.ok(fit.streetM >= full.streetM - 1, 'every street is still flown');
+  assert.ok(fit.cover.score < full.cover.score && fit.cover.score > 0.6);
+});

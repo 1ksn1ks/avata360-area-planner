@@ -291,21 +291,46 @@ export function buildStreetGraph(roads, frame, opts) {
 function dijkstra(n, inc, edges, src) {
   const d = new Float64Array(n).fill(Infinity);
   const via = new Int32Array(n).fill(-1);
-  const done = new Uint8Array(n);
   d[src] = 0;
-  // graphs here are small (hundreds of junctions): a linear scan is fine
-  for (;;) {
-    let u = -1;
-    let best = Infinity;
-    for (let k = 0; k < n; k++) if (!done[k] && d[k] < best) { best = d[k]; u = k; }
-    if (u < 0) break;
-    done[u] = 1;
+  // binary heap of [dist, node]
+  const heap = [[0, src]];
+  const push = (x) => {
+    heap.push(x);
+    for (let i = heap.length - 1; i > 0; ) {
+      const pa = (i - 1) >> 1;
+      if (heap[pa][0] <= heap[i][0]) break;
+      [heap[pa], heap[i]] = [heap[i], heap[pa]];
+      i = pa;
+    }
+  };
+  const pop = () => {
+    const top = heap[0];
+    const last = heap.pop();
+    if (heap.length) {
+      heap[0] = last;
+      for (let i = 0; ; ) {
+        const l = 2 * i + 1;
+        const r = l + 1;
+        let m = i;
+        if (l < heap.length && heap[l][0] < heap[m][0]) m = l;
+        if (r < heap.length && heap[r][0] < heap[m][0]) m = r;
+        if (m === i) break;
+        [heap[m], heap[i]] = [heap[i], heap[m]];
+        i = m;
+      }
+    }
+    return top;
+  };
+  while (heap.length) {
+    const [du, u] = pop();
+    if (du > d[u]) continue;
     for (const ei of inc[u]) {
       const e = edges[ei];
       const w = e.u === u ? e.v : e.u;
-      if (d[u] + e.len < d[w]) {
-        d[w] = d[u] + e.len;
+      if (du + e.len < d[w]) {
+        d[w] = du + e.len;
         via[w] = ei;
+        push([d[w], w]);
       }
     }
   }
@@ -313,14 +338,26 @@ function dijkstra(n, inc, edges, src) {
 }
 
 /**
- * Order the street stretches into one flight: every street at least once,
- * repeats only where the network forces them (shortest extra distance,
- * greedy), components joined by straight hops.
- * startNode (index into graph.pts) forces where the flight begins.
+ * Order the lines (streets, garden lines) into ONE flight that flies every
+ * line at least once with as little extra flying as possible (a rural postman
+ * tour). Every loose end (odd junction) must be paired with another: either
+ * by flying a line again (shortest path along the lines) or by a straight
+ * hop over the houses, whichever costs less. A hop costs its length plus the
+ * climb to hop height and back down (opts.climb[kind] per end). The pairing
+ * is greedy, then improved by swapping partners (2-opt). Parts still apart
+ * are joined by a hop there and back.
+ *
+ * The take-off counts as a loose end paired with where the flight ends: the
+ * drone flies home from there, so ending near the start is worth it too.
+ *
+ * startNode (index into graph.pts) forces where the flight begins; without
+ * it the flight begins at the junction nearest startXY.
  * Returns [{ pts: [[x,y],...], kind: 'street' | 'garden' | 'transit' }] in flying order.
  */
-export function orderStreets(graph, startXY, startNode = null) {
+export function orderStreets(graph, startXY, startNode = null, opts = {}) {
   if (!graph.edges.length) return [];
+  const climb = opts.climb || {};
+  const hopExtra = opts.hopExtra ?? 0; // metres: what the extra waypoints of a hop cost
   // renumber: only junctions (edge ends) take part from here on
   const remap = new Map();
   const pts = [];
@@ -331,151 +368,150 @@ export function orderStreets(graph, startXY, startNode = null) {
     }
     return remap.get(v);
   };
-  const edges = graph.edges.map((e) => ({ ...e, u: id(e.u), v: id(e.v) }));
+  const edges = graph.edges.map((e) => ({ ...e, u: id(e.u), v: id(e.v), kind: e.kind || 'street' }));
   const n = pts.length;
   const inc = Array.from({ length: n }, () => []);
   edges.forEach((e, i) => {
     inc[e.u].push(i);
     if (e.v !== e.u) inc[e.v].push(i);
   });
+  const deg = (u) => inc[u].reduce((s, ei) => s + (edges[ei].u === edges[ei].v ? 2 : 1), 0);
+  // how high a hop has to climb from this junction: none from a garden line end
+  const lift = pts.map((_, u) => Math.min(...inc[u].map((ei) => climb[edges[ei].kind] ?? 0)));
+  let start = startNode !== null && remap.has(startNode) ? remap.get(startNode) : -1;
+  if (start < 0) {
+    start = 0;
+    if (startXY) for (let u = 1; u < n; u++) if (dist(pts[u], startXY) < dist(pts[start], startXY)) start = u;
+  }
 
-  // connected components over junctions that have edges
-  const comp = new Int32Array(n).fill(-1);
-  const comps = [];
-  for (let s = 0; s < n; s++) {
-    if (comp[s] >= 0 || !inc[s].length) continue;
-    const c = { nodes: [], edges: new Set() };
-    const stack = [s];
-    comp[s] = comps.length;
-    while (stack.length) {
-      const u = stack.pop();
-      c.nodes.push(u);
-      for (const ei of inc[u]) {
-        c.edges.add(ei);
-        const e = edges[ei];
-        const w = e.u === u ? e.v : e.u;
-        if (comp[w] < 0) {
-          comp[w] = comps.length;
-          stack.push(w);
+  // a hop costs its length plus the climb; the start's partner is where the
+  // flight ends, and the way home from there is flown anyway (no climb, and
+  // a tie goes to flying home rather than flying the street again)
+  const hopCost = (a, b) => (a === start || b === start ? dist(pts[a], pts[b]) - 0.01 : dist(pts[a], pts[b]) + lift[a] + lift[b] + hopExtra);
+
+  // pair the loose ends
+  const odd = [];
+  for (let u = 0; u < n; u++) if (deg(u) % 2 === 1) odd.push(u);
+  const sp = new Map(odd.map((u) => [u, dijkstra(n, inc, edges, u)]));
+  const cost = (a, b) => Math.min(sp.get(a).d[b], hopCost(a, b));
+  const pairs = [];
+  for (let i = 0; i < odd.length; i++) for (let j = i + 1; j < odd.length; j++) pairs.push([cost(odd[i], odd[j]), odd[i], odd[j]]);
+  pairs.sort((a, b) => a[0] - b[0]);
+  const mate = new Map();
+  for (const [, a, b] of pairs) {
+    if (mate.has(a) || mate.has(b)) continue;
+    mate.set(a, b);
+    mate.set(b, a);
+  }
+  const match = [];
+  for (const [a, b] of mate) if (a < b) match.push([a, b]);
+  for (let improved = true, rounds = 0; improved && rounds < 50; rounds++) {
+    improved = false;
+    for (let i = 0; i < match.length; i++) {
+      for (let j = i + 1; j < match.length; j++) {
+        const [a, b] = match[i];
+        const [c, d] = match[j];
+        const now = cost(a, b) + cost(c, d);
+        const s1 = cost(a, c) + cost(b, d);
+        const s2 = cost(a, d) + cost(b, c);
+        if (s1 < now - 1e-6 && s1 <= s2) {
+          match[i] = [a, c];
+          match[j] = [b, d];
+          improved = true;
+        } else if (s2 < now - 1e-6) {
+          match[i] = [a, d];
+          match[j] = [b, c];
+          improved = true;
         }
       }
     }
-    comps.push(c);
   }
 
-  const first = startNode !== null && remap.has(startNode) ? remap.get(startNode) : -1;
-
-  // per component: pair up odd junctions along shortest paths (greedy). Normally
-  // the farthest pair stays unpaired, so the flight starts at one and ends at the
-  // other. The component holding a forced start node starts there instead:
-  // odd start -> the one odd junction left over is the end; even start -> pair
-  // everything and fly a loop back to the start.
-  for (const c of comps) {
-    c.kind = edges[c.edges.values().next().value].kind || 'street';
-    const deg = (u) => inc[u].reduce((s, ei) => s + (edges[ei].u === edges[ei].v ? 2 : 1), 0);
-    const odd = c.nodes.filter((u) => deg(u) % 2 === 1);
-    const forced = first >= 0 && comp[first] === comps.indexOf(c);
-    c.extra = [];
-    c.ends = forced ? [first] : null;
-    if (!odd.length) continue;
-    const pool = forced ? odd.filter((u) => u !== first) : odd;
-    const sp = new Map(odd.map((u) => [u, dijkstra(n, inc, edges, u)]));
-    const pairs = [];
-    for (let i = 0; i < pool.length; i++) {
-      for (let j = i + 1; j < pool.length; j++) pairs.push([sp.get(pool[i]).d[pool[j]], pool[i], pool[j]]);
+  // the pairs become extra lines: repeats along the lines, or hops
+  const all = edges.slice();
+  const hop = (a, b) => all.push({ u: a, v: b, line: [pts[a], pts[b]], len: dist(pts[a], pts[b]), kind: 'transit' });
+  for (const [a, b] of match) {
+    if (hopCost(a, b) < sp.get(a).d[b]) {
+      // the start's hop is the flight home: not part of the mission, which
+      // ends at the start's partner instead
+      if (a !== start && b !== start) hop(a, b);
+      continue;
     }
-    pairs.sort((a, b) => a[0] - b[0]);
-    const matched = new Set();
-    const chosen = [];
-    for (const [d, a, b] of pairs) {
-      if (matched.has(a) || matched.has(b)) continue;
-      matched.add(a);
-      matched.add(b);
-      chosen.push([d, a, b]);
-    }
-    if (!forced) {
-      chosen.sort((a, b) => b[0] - a[0]);
-      const [, ea, eb] = chosen.shift();
-      c.ends = [ea, eb];
-    }
-    for (const [, a, b] of chosen) {
-      const { via } = sp.get(a);
-      for (let w = b; w !== a; ) {
-        const ei = via[w];
-        c.extra.push(ei);
-        w = edges[ei].u === w ? edges[ei].v : edges[ei].u;
-      }
+    const { via } = sp.get(a);
+    for (let w = b; w !== a; ) {
+      const ei = via[w];
+      all.push(edges[ei]);
+      w = edges[ei].u === w ? edges[ei].v : edges[ei].u;
     }
   }
 
-  // Hierholzer over the component's edges plus the repeats
-  function euler(c, start) {
-    const list = [...c.edges, ...c.extra];
-    const incl = new Map();
-    list.forEach((ei, li) => {
-      const e = edges[ei];
-      for (const v of e.u === e.v ? [e.u] : [e.u, e.v]) {
-        if (!incl.has(v)) incl.set(v, []);
-        incl.get(v).push(li);
-      }
-    });
-    const usedL = new Uint8Array(list.length);
-    const ptr = new Map();
-    const stack = [[start, -1, false]];
-    const out = [];
-    while (stack.length) {
-      const [v] = stack[stack.length - 1];
-      const l = incl.get(v) || [];
-      let p = ptr.get(v) || 0;
-      while (p < l.length && usedL[l[p]]) p++;
-      ptr.set(v, p);
-      if (p === l.length) {
-        out.push(stack.pop());
-        continue;
-      }
-      const li = l[p];
-      usedL[li] = 1;
-      const e = edges[list[li]];
-      const w = e.u === v ? e.v : e.u;
-      stack.push([w, list[li], e.u !== v]); // reversed when walking v->u
-    }
-    out.reverse(); // [start,-1], [node, edgeIdx, reversed], ...
-    const lines = [];
-    for (let k = 1; k < out.length; k++) {
-      const [, ei, rev] = out[k];
-      const line = edges[ei].line;
-      lines.push(rev ? [...line].reverse() : line);
-    }
-    return { lines, end: out[out.length - 1][0] };
-  }
-
-  const legs = [];
-  let here = first >= 0 ? pts[first] : startXY || pts[comps[0].nodes[0]];
-  const left = new Set(comps.keys());
-  while (left.size) {
+  // join the parts still apart: nearest part first, a hop there and back
+  const parent = Array.from({ length: n }, (_, i) => i);
+  const find = (x) => (parent[x] === x ? x : (parent[x] = find(parent[x])));
+  for (const e of all) parent[find(e.u)] = find(e.v);
+  const used = new Set();
+  for (const e of all) used.add(e.u).add(e.v);
+  for (;;) {
+    const root = find(start);
     let best = null;
-    if (!legs.length && first >= 0) {
-      best = { ci: comp[first], u: first };
-    } else {
-      for (const ci of left) {
-        const c = comps[ci];
-        const cands = c.ends || c.nodes;
-        for (const u of cands) {
-          const d = dist(here, pts[u]);
-          if (!best || d < best.d) best = { d, ci, u };
-        }
+    for (const a of used) {
+      if (find(a) !== root) continue;
+      for (const b of used) {
+        if (find(b) === root) continue;
+        const c = hopCost(a, b);
+        if (!best || c < best.c) best = { c, a, b };
       }
     }
-    left.delete(best.ci);
-    const { lines, end } = euler(comps[best.ci], best.u);
-    if (legs.length) legs.push({ kind: 'transit', pts: [here, pts[best.u]] });
-    const run = [];
-    for (const line of lines) {
-      for (const p of line) if (!run.length || dist(run[run.length - 1], p) > 0.01) run.push(p);
-    }
-    legs.push({ kind: comps[best.ci].kind, pts: simplify(run) });
-    here = pts[end];
+    if (!best) break;
+    hop(best.a, best.b);
+    hop(best.b, best.a);
+    parent[find(best.b)] = root;
   }
+
+  // Hierholzer from the start
+  const incl = new Map();
+  all.forEach((e, li) => {
+    for (const v of e.u === e.v ? [e.u] : [e.u, e.v]) {
+      if (!incl.has(v)) incl.set(v, []);
+      incl.get(v).push(li);
+    }
+  });
+  const usedL = new Uint8Array(all.length);
+  const ptr = new Map();
+  const stack = [[start, -1, false]];
+  const out = [];
+  while (stack.length) {
+    const [v] = stack[stack.length - 1];
+    const l = incl.get(v) || [];
+    let p = ptr.get(v) || 0;
+    while (p < l.length && usedL[l[p]]) p++;
+    ptr.set(v, p);
+    if (p === l.length) {
+      out.push(stack.pop());
+      continue;
+    }
+    const li = l[p];
+    usedL[li] = 1;
+    const e = all[li];
+    const w = e.u === v ? e.v : e.u;
+    stack.push([w, li, e.u !== v]); // reversed when walking v->u
+  }
+  out.reverse();
+
+  // consecutive lines of one kind become one leg
+  const legs = [];
+  for (let k = 1; k < out.length; k++) {
+    const [, li, rev] = out[k];
+    const e = all[li];
+    const line = rev ? [...e.line].reverse() : e.line;
+    let leg = legs[legs.length - 1];
+    if (!leg || leg.kind !== e.kind) {
+      leg = { kind: e.kind, pts: [] };
+      legs.push(leg);
+    }
+    for (const q of line) if (!leg.pts.length || dist(leg.pts[leg.pts.length - 1], q) > 0.01) leg.pts.push(q);
+  }
+  for (const leg of legs) leg.pts = leg.kind === 'transit' ? leg.pts : simplify(leg.pts);
   return legs;
 }
 
@@ -592,6 +628,40 @@ const lineLen = (pts) => pts.reduce((s, q, k) => (k ? s + dist(pts[k - 1], q) : 
  */
 export function planStreetRoute(tile, data, opts = {}, ground = null) {
   const p = { ...STREET_DEFAULTS, ...opts };
+  let r = planOnce(tile, data, p, ground, new Set());
+  const budget = p.budgetSeconds;
+  const lens = r.gardenPieces || [];
+  if (!budget || r.seconds <= budget || !lens.length) return r;
+
+  // Over the battery: leave out garden lines, shortest first. A short line
+  // costs nearly as much to get to and from as a long one, so it sees the
+  // least per minute. Then put back the longest left-out lines that still fit.
+  const order = lens.map((len, i) => [len, i]).sort((a, b) => a[0] - b[0]);
+  const skip = new Set();
+  for (let round = 0; round < 8 && r.seconds > budget && skip.size < order.length; round++) {
+    let excess = (r.seconds - budget) * p.speed; // metres to cut, roughly
+    for (const [len, i] of order) {
+      if (excess <= 0) break;
+      if (skip.has(i)) continue;
+      skip.add(i);
+      excess -= len * 1.5;
+    }
+    r = planOnce(tile, data, p, ground, skip);
+  }
+  if (r.seconds <= budget) {
+    const back = order.filter(([, i]) => skip.has(i)).reverse();
+    for (const [, i] of back.slice(0, 4)) {
+      skip.delete(i);
+      const t = planOnce(tile, data, p, ground, skip);
+      if (t.seconds <= budget) r = t;
+      else skip.add(i);
+    }
+  }
+  r.dropped = { lines: skip.size, metres: [...skip].reduce((sum, i) => sum + lens[i], 0) };
+  return r;
+}
+
+function planOnce(tile, data, p, ground, skip) {
   const frame = localFrame(tile);
   const box = frame.box;
   const gAt = (q) => {
@@ -616,6 +686,7 @@ export function planStreetRoute(tile, data, opts = {}, ground = null) {
 
   // garden lines through the middle of each block, cut at the tile edge
   let gardenLinesCount = 0;
+  const gardenPieces = []; // length of every garden line found, flown or not
   if (p.gardens && graph.edges.length) {
     const M = 60;
     const area = { x0: box.x0 - M, x1: box.x1 + M, y0: box.y0 - M, y1: box.y1 + M };
@@ -641,6 +712,8 @@ export function planStreetRoute(tile, data, opts = {}, ground = null) {
       for (const piece of clipPolyline(line, box)) {
         const len = lineLen(piece);
         if (len < 15) continue;
+        gardenPieces.push(len);
+        if (skip.has(gardenPieces.length - 1)) continue;
         graph.edges.push({ u: node(piece[0]), v: node(piece[piece.length - 1]), line: piece, len, kind: 'garden' });
         gardenLinesCount++;
       }
@@ -664,9 +737,11 @@ export function planStreetRoute(tile, data, opts = {}, ground = null) {
   if (startNode === null && startXY && streetNodes.length) {
     startNode = streetNodes.reduce((a, b) => (dist(graph.pts[b], startXY) < dist(graph.pts[a], startXY) ? b : a));
   }
-  const legs = orderStreets(graph, startXY, startNode);
+  // a hop flies at the garden height: from a street it climbs there and back down
+  const hopHeight = Math.max(p.gardenHeight, p.streetHeight);
+  const legs = orderStreets(graph, startXY, startNode, { climb: { street: hopHeight - p.streetHeight, garden: 0 }, hopExtra: p.hopExtra ?? 0 });
   if (!legs.length) {
-    return { waypoints: [], legKinds: [], lengthM: 0, streetM: 0, gardenM: 0, approachM: 0, seconds: 0, raised: [], cover: null, stats: { streets: 0 } };
+    return { waypoints: [], legKinds: [], lengthM: 0, streetM: 0, gardenM: 0, approachM: 0, seconds: 0, raised: [], cover: null, gardenPieces, stats: { streets: 0 } };
   }
 
   // only the houses that can lift the route: in the tile or within roofDistance of it
@@ -841,6 +916,8 @@ export function planStreetRoute(tile, data, opts = {}, ground = null) {
     takeoff: takeoffLL,
     raised: [...raisedBy], // indexes into data.buildings that lifted the route
     cover,
+    gardenPieces,
+    dropped: null, // { lines, metres } of garden lines left out to fit the battery
     stats: {
       streets: graph.edges.filter((e) => e.kind === 'street').length,
       gardenLines: gardenLinesCount,

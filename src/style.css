@@ -112,3 +112,7 @@ button:disabled { opacity: 0.45; cursor: default; }
 .good { background: #3ecf8e; }
 .part { background: #ffc531; }
 .poor { background: #ff5c5c; }
+
+.inline { display: flex; gap: 8px; }
+.inline input { flex: 1; min-width: 0; }
+.inline button { white-space: nowrap; }
