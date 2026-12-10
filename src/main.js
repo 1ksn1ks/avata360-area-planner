@@ -2133,7 +2133,10 @@ function renderTemplate() {
   }
   try {
     const info = inspectTemplate(b64ToBytes(state.template.b64));
-    box.innerHTML = `<dl>
+    const foreign = !info.droneEnumValue
+      ? '<p class="rules-small bad-note">This file was not made by DJI Fly (no drone model id), so it adds nothing. Remove it: the mission ID is enough.</p>'
+      : '';
+    box.innerHTML = `${foreign}<dl>
       <dt>File</dt><dd><code>${esc(state.template.name)}</code></dd>
       <dt>Drone model id</dt><dd>${esc(info.droneEnumValue ?? '—')}${info.droneSubEnumValue != null ? ' / ' + esc(info.droneSubEnumValue) : ''}</dd>
       <dt>Waypoints in it</dt><dd>${info.waypointCount}</dd>
@@ -2156,6 +2159,9 @@ $('tpl-file').addEventListener('change', async (e) => {
     const bytes = new Uint8Array(await file.arrayBuffer());
     const info = inspectTemplate(bytes);
     if (info.waypointCount < 1) throw new Error('That mission has no waypoints.');
+    if (!info.droneEnumValue) {
+      throw new Error('That file was not made by DJI Fly (it has no drone model id: it looks like a route from this app). You need no template: the mission ID is enough.');
+    }
     state.template = { name: file.name, b64: bytesToB64(bytes) };
     save();
     renderTemplate();

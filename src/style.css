@@ -271,3 +271,4 @@ button.quiet:hover { color: var(--bad); border-color: rgba(255, 107, 107, 0.5); 
 .rc-btns button { flex: 1 1 auto; font-size: 12px; }
 .rc-path { display: block; margin-top: 6px; font-size: 11px; color: var(--muted); word-break: break-all; }
 .rc-path:empty { display: none; }
+.bad-note { color: var(--warn); margin: 0 0 6px; }
