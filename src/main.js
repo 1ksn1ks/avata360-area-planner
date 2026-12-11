@@ -36,6 +36,7 @@ const defaults = () => ({
     rev: 5, // settings revision: 2 = grid lines 100 m apart; 3 = grid follows the ground; 4 = 8 min battery; 5 = 40 m heights
   },
   done: {}, // gridKey -> [tile ids]
+  colors: {}, // gridKey -> { tile id: '#rrggbb' }: tile colours the user picks, to sort tiles for a team
   showGrid: true, // the grid tiles on the map (hide them to work with a drawn area)
   showRules: true, // where drones may need permission: on the map and in the Flight card
   // drawn areas, all kept: { id, name, ring: [[lon, lat], ...], flights, done: [flight numbers], areaM2, created, updated }
@@ -163,6 +164,11 @@ function doneSet() {
   return new Set(grid ? state.done[gridKey(state.grid)] || [] : []);
 }
 
+/** The colours of this grid's tiles: { tile id: '#rrggbb' }. */
+function tileColors() {
+  return (grid && state.colors[gridKey(state.grid)]) || {};
+}
+
 // ---------- helpers ----------
 const $ = (id) => document.getElementById(id);
 let toastTimer = 0;
@@ -215,10 +221,10 @@ geolocate.on('geolocate', (e) => {
   refreshRoute();
 });
 
-function tileFeature(t, status) {
+function tileFeature(t, status, color = null) {
   return {
     type: 'Feature',
-    properties: { id: t.id, label: t.label, status },
+    properties: color ? { id: t.id, label: t.label, status, color } : { id: t.id, label: t.label, status },
     geometry: {
       type: 'Polygon',
       coordinates: [[...t.corners, t.corners[0]]],
@@ -277,20 +283,18 @@ function drawTiles() {
   }
   if (!tiles) tiles = grid.tilesInBox(viewBox(), MAX_DRAWN);
   $('zoom-hint').hidden = !!tiles || state.showGrid === false || currentMode() !== 'tiles';
+  const cols = tileColors();
+  const status = (id) => (id === state.selected ? 2 : done.has(id) ? 1 : 0);
   const feats = [];
   for (const t of tiles || []) {
     if (!grid.inLimit(t.center, g.limit)) continue;
-    feats.push(tileFeature(t, t.id === state.selected ? 2 : done.has(t.id) ? 1 : 0));
+    feats.push(tileFeature(t, status(t.id), cols[t.id]));
   }
-  // the selected and flown tiles stay visible when the full grid is too dense to draw
+  // the selected, flown and coloured tiles stay visible when the full grid is too dense to draw
   if (!tiles) {
-    for (const id of done) {
+    for (const id of new Set([...done, ...Object.keys(cols), ...(state.selected ? [state.selected] : [])])) {
       const t = grid.tileById(id);
-      if (t) feats.push(tileFeature(t, id === state.selected ? 2 : 1));
-    }
-    if (state.selected && !done.has(state.selected)) {
-      const t = grid.tileById(state.selected);
-      if (t) feats.push(tileFeature(t, 2));
+      if (t) feats.push(tileFeature(t, status(id), cols[id]));
     }
   }
   src.setData({ type: 'FeatureCollection', features: feats });
@@ -381,16 +385,17 @@ map.on('load', () => {
   addRuleLayers();
   map.addLayer({
     id: 'tiles-fill', type: 'fill', source: 'tiles',
+    // a tile the user coloured shows its colour; its outline still says selected (blue) or flown (green)
     paint: {
-      'fill-color': ['match', ['get', 'status'], 1, '#3ecf8e', 2, '#3fb6ff', '#ffffff'],
-      'fill-opacity': ['match', ['get', 'status'], 1, 0.35, 2, 0.25, 0.04],
+      'fill-color': ['coalesce', ['get', 'color'], ['match', ['get', 'status'], 1, '#3ecf8e', 2, '#3fb6ff', '#ffffff']],
+      'fill-opacity': ['case', ['has', 'color'], ['match', ['get', 'status'], 2, 0.55, 0.45], ['match', ['get', 'status'], 1, 0.35, 2, 0.25, 0.04]],
     },
   });
   map.addLayer({
     id: 'tiles-line', type: 'line', source: 'tiles',
     paint: {
-      'line-color': ['match', ['get', 'status'], 1, '#3ecf8e', 2, '#3fb6ff', '#1d2a3a'],
-      'line-width': ['match', ['get', 'status'], 2, 2.5, 1],
+      'line-color': ['match', ['get', 'status'], 1, '#3ecf8e', 2, '#3fb6ff', ['coalesce', ['get', 'color'], '#1d2a3a']],
+      'line-width': ['match', ['get', 'status'], 2, 2.5, ['case', ['has', 'color'], 2, 1]],
       'line-opacity': 0.85,
     },
   });
@@ -399,15 +404,15 @@ map.on('load', () => {
     layout: { 'text-field': ['get', 'label'], 'text-font': ['Noto Sans Regular'], 'text-size': 11 },
     paint: { 'text-color': '#1d2a3a', 'text-halo-color': '#ffffff', 'text-halo-width': 1.2 },
   });
-  // when the grid is hidden (My areas, or the grid button), the flown tiles stay as a faint trace
-  const FLOWN = ['==', ['get', 'status'], 1];
+  // when the grid is hidden (My areas, or the grid button), the flown and coloured tiles stay as a faint trace
+  const FLOWN = ['any', ['==', ['get', 'status'], 1], ['has', 'color']];
   map.addLayer({
     id: 'tiles-ghost-fill', type: 'fill', source: 'tiles', filter: FLOWN, layout: { visibility: 'none' },
-    paint: { 'fill-color': '#3ecf8e', 'fill-opacity': 0.1 },
+    paint: { 'fill-color': ['coalesce', ['get', 'color'], '#3ecf8e'], 'fill-opacity': ['case', ['has', 'color'], 0.18, 0.1] },
   });
   map.addLayer({
     id: 'tiles-ghost-line', type: 'line', source: 'tiles', filter: FLOWN, layout: { visibility: 'none' },
-    paint: { 'line-color': '#3ecf8e', 'line-width': 1.2, 'line-opacity': 0.55, 'line-dasharray': [3, 2] },
+    paint: { 'line-color': ['coalesce', ['get', 'color'], '#3ecf8e'], 'line-width': 1.2, 'line-opacity': 0.55, 'line-dasharray': [3, 2] },
   });
   map.addLayer({
     id: 'limit-line', type: 'line', source: 'limit',
@@ -1299,6 +1304,71 @@ function flightLabel(t) {
 
 const TOP_ROWS = ['Flight time (est.)', 'Route length', 'DJI Fly height', 'Above the ground'];
 
+// ---------- tile colours: sort tiles into groups (a team, a day, a client) ----------
+const TILE_COLORS = [
+  ['#ff5c5c', 'Red'], ['#ff9f43', 'Orange'], ['#ffd23f', 'Yellow'], ['#a3e635', 'Lime'],
+  ['#2dd4bf', 'Teal'], ['#6366f1', 'Indigo'], ['#c084fc', 'Violet'], ['#ff6ac1', 'Pink'], ['#a47148', 'Brown'],
+];
+const colorName = (c) => (TILE_COLORS.find(([h]) => h === c) || [c, c])[1];
+
+function setTileColor(color) {
+  if (!grid || !state.selected || isAreaId(state.selected)) return;
+  const key = gridKey(state.grid);
+  const cols = { ...(state.colors[key] || {}) };
+  const was = cols[state.selected] || null;
+  if (was === color) return;
+  if (color) cols[state.selected] = color;
+  else delete cols[state.selected];
+  if (Object.keys(cols).length) state.colors[key] = cols;
+  else delete state.colors[key];
+  state.grids[key] = { ...state.grid };
+  const tl = grid.tileById(state.selected);
+  const name = tl ? tl.label : state.selected;
+  logEvent(state, 'colour', color ? `Coloured tile ${name} ${colorName(color).toLowerCase()}` : `Took the colour off tile ${name}`, { grid: key, tile: state.selected, color });
+  save();
+  drawTiles();
+  if (tl) renderTileColor(tl);
+  renderData();
+}
+
+function renderTileColor(t) {
+  const box = $('t-color');
+  box.hidden = !t || isAreaId(t.id);
+  if (box.hidden) return;
+  const cur = tileColors()[t.id] || null;
+  const wrap = $('t-swatches');
+  wrap.textContent = '';
+  const none = document.createElement('button');
+  none.type = 'button';
+  none.className = 'swatch none' + (cur ? '' : ' on');
+  none.textContent = '×';
+  none.title = 'No colour';
+  none.addEventListener('click', () => setTileColor(null));
+  wrap.append(none);
+  for (const [hex, name] of TILE_COLORS) {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'swatch' + (cur === hex ? ' on' : '');
+    b.style.background = hex;
+    b.title = name;
+    b.setAttribute('aria-pressed', cur === hex);
+    b.addEventListener('click', () => setTileColor(hex));
+    wrap.append(b);
+  }
+  // any other colour: the system colour picker
+  const custom = !!cur && !TILE_COLORS.some(([h]) => h === cur);
+  const lab = document.createElement('label');
+  lab.className = 'swatch custom' + (custom ? ' on' : '');
+  lab.title = 'Pick any colour';
+  if (custom) lab.style.background = cur;
+  const inp = document.createElement('input');
+  inp.type = 'color';
+  inp.value = cur || '#3fb6ff';
+  inp.addEventListener('change', () => setTileColor(inp.value.toLowerCase()));
+  lab.append(inp);
+  wrap.append(lab);
+}
+
 function renderTileInfo(t, loading = null) {
   const r = currentRoute;
   const s = state.route;
@@ -1308,6 +1378,7 @@ function renderTileInfo(t, loading = null) {
   $('t-status').textContent = flown ? 'flown' : 'not flown';
   $('t-status').className = 'pill' + (flown ? ' flown' : '');
   $('t-done').textContent = flown ? 'Mark not flown' : 'Mark flown';
+  renderTileColor(t);
   const canExport = !!(r && r.waypoints.length >= 2);
   $('t-kmz').disabled = !canExport;
   $('t-kml').disabled = !canExport;

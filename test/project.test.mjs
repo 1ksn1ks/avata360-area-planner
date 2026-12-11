@@ -172,3 +172,13 @@ test('merging joins the category lists', () => {
   const { state } = mergeProjects(migrate({ done: {}, categories: ['Parks'] }), migrate({ done: {}, categories: ['parks', 'Roofs'], areas: [A('X', 'Fields')] }));
   assert.deepEqual(state.categories, ['Fields', 'Parks', 'Roofs']);
 });
+
+test('tile colours: only hex colours are kept, and a merge keeps mine and adds theirs', () => {
+  const s = migrate({ done: {}, colors: { g1: { a: '#FF0000', b: 'red; x', c: 5 }, g2: { z: 'nope' }, g3: null } });
+  assert.deepEqual(s.colors, { g1: { a: '#ff0000' } });
+  const mine = migrate({ done: {}, colors: { g1: { a: '#111111' } } });
+  const theirs = migrate({ done: {}, colors: { g1: { a: '#222222', b: '#333333' }, g2: { c: '#444444' } } });
+  const { state } = mergeProjects(mine, theirs);
+  assert.deepEqual(state.colors, { g1: { a: '#111111', b: '#333333' }, g2: { c: '#444444' } });
+  assert.deepEqual(readProject(exportProject(mine)).colors, mine.colors, 'colours survive a project file');
+});

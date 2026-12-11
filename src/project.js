@@ -27,8 +27,25 @@ export function migrate(s) {
   if (!Array.isArray(out.trash)) out.trash = [];
   if (!Array.isArray(out.history)) out.history = [];
   if (!out.grids || typeof out.grids !== 'object') out.grids = {};
+  out.colors = cleanColors(out.colors);
   out.categories = uniqueNames([...(Array.isArray(out.categories) ? out.categories : []), ...out.areas.map((a) => a.category)]);
   if (out.activeArea && !out.areas.some((a) => a.id === out.activeArea)) out.activeArea = null;
+  return out;
+}
+
+/**
+ * Tile colours, gridKey -> { tileId: '#rrggbb' }: only plain hex colours are
+ * kept (they go straight into the map style), and empty grids are dropped.
+ */
+export function cleanColors(c) {
+  const out = {};
+  if (!c || typeof c !== 'object') return out;
+  for (const [key, cols] of Object.entries(c)) {
+    if (!cols || typeof cols !== 'object') continue;
+    const keep = {};
+    for (const [id, col] of Object.entries(cols)) if (typeof col === 'string' && /^#[0-9a-f]{6}$/i.test(col)) keep[id] = col.toLowerCase();
+    if (Object.keys(keep).length) out[key] = keep;
+  }
   return out;
 }
 
@@ -109,6 +126,8 @@ export function mergeProjects(mine, theirs) {
     flownAdded += out.done[key].length - before;
   }
   for (const [key, g] of Object.entries(th.grids || {})) if (!out.grids[key]) out.grids[key] = g;
+  // tile colours: theirs fill in tiles I have not coloured; mine stay
+  for (const [key, cols] of Object.entries(th.colors)) out.colors[key] = { ...cols, ...(out.colors[key] || {}) };
   let added = 0;
   let updated = 0;
   const byId = new Map(out.areas.map((a) => [a.id, a]));

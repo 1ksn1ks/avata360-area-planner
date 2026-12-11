@@ -65,7 +65,11 @@ npm run build    # static site in dist/
   centre is inside it are offered. 0 means the whole globe.
 - **Next tile**: the nearest tile to the start point that is not marked flown. Repeating it
   grows outward ring by ring.
-- Flown tiles are kept per grid (start point + size + anchor + rotation). Changing the grid starts a new
+- **Tile colour** (under Mark flown): give the picked tile a colour, from the swatches or any
+  colour with the colour wheel; **×** takes it off. Use colours to sort tiles into groups, such as
+  one colour per team member, day or client. A coloured tile keeps its colour on the map; its
+  outline still shows blue when picked and green when flown.
+- Flown tiles and tile colours are kept per grid (start point + size + anchor + rotation). Changing the grid starts a new
   list, and the old list comes back if you set the same grid again. **Save project file** (Save & share card) writes
   everything to a JSON file.
 
@@ -110,12 +114,12 @@ Everything is saved in this browser as you work. The **Save & share** card is fo
 sharing it:
 
 - **Project / template name**: the name used for the files you save.
-- **Save project file**: one `.json` file with all your areas, flown tiles and flights, every grid
+- **Save project file**: one `.json` file with all your areas, flown tiles and flights, tile colours, every grid
   you made, the route settings and the history. Send it to others, or keep it as a backup.
 - **Open project**: replace your data with a project file. Yours is backed up first, and **Undo**
   brings it back. Old "Save progress" files open too.
 - **Merge a project**: add someone else's file to yours. Nothing of yours is lost: their areas
-  are added, flown tiles and flights are joined, and the histories are combined. Your
+  are added, flown tiles and flights are joined, their tile colours fill in tiles you have not coloured, and the histories are combined. Your
   settings and grid stay. Areas you deleted stay deleted. **Undo** works here too.
 - **Areas as GeoJSON / KML**: the outlines for Google Earth, QGIS and most map apps. GeoJSON
   also includes the flown tiles of the current grid.
