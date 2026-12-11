@@ -182,3 +182,11 @@ test('tile colours: only hex colours are kept, and a merge keeps mine and adds t
   assert.deepEqual(state.colors, { g1: { a: '#111111', b: '#333333' }, g2: { c: '#444444' } });
   assert.deepEqual(readProject(exportProject(mine)).colors, mine.colors, 'colours survive a project file');
 });
+
+test('your colours: hex only, no repeats, the newest 6; a merge keeps mine first', () => {
+  const s = migrate({ done: {}, myColors: ['#AAAAAA', '#aaaaaa', 'red', '#000001', '#000002', '#000003', '#000004', '#000005', '#000006'] });
+  assert.deepEqual(s.myColors, ['#000001', '#000002', '#000003', '#000004', '#000005', '#000006']);
+  const mine = migrate({ done: {}, myColors: ['#111111', '#222222'] });
+  const theirs = migrate({ done: {}, myColors: ['#222222', '#333333', '#444444', '#555555', '#666666', '#777777'] });
+  assert.deepEqual(mergeProjects(mine, theirs).state.myColors, ['#111111', '#222222', '#333333', '#444444', '#555555', '#666666']);
+});

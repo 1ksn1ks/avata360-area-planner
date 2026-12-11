@@ -66,7 +66,8 @@ npm run build    # static site in dist/
 - **Next tile**: the nearest tile to the start point that is not marked flown. Repeating it
   grows outward ring by ring.
 - **Tile colour** (under Mark flown): give the picked tile a colour, from the swatches or any
-  colour with the colour wheel; **×** takes it off. Use colours to sort tiles into groups, such as
+  colour with the colour wheel; **×** takes it off. A colour from the wheel is kept as a swatch
+  for one click next time (up to 6; the oldest drops off; right-click or long-press one to remove it). Use colours to sort tiles into groups, such as
   one colour per team member, day or client. A coloured tile keeps its colour on the map; its
   outline still shows blue when picked and green when flown.
 - Flown tiles and tile colours are kept per grid (start point + size + anchor + rotation). Changing the grid starts a new
@@ -114,7 +115,7 @@ Everything is saved in this browser as you work. The **Save & share** card is fo
 sharing it:
 
 - **Project / template name**: the name used for the files you save.
-- **Save project file**: one `.json` file with all your areas, flown tiles and flights, tile colours, every grid
+- **Save project file**: one `.json` file with all your areas, flown tiles and flights, tile colours and your saved colours, every grid
   you made, the route settings and the history. Send it to others, or keep it as a backup.
 - **Open project**: replace your data with a project file. Yours is backed up first, and **Undo**
   brings it back. Old "Save progress" files open too.

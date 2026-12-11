@@ -6,7 +6,7 @@ import { planRoute, ROUTE_DEFAULTS, fitGridSize, groundOfTile, levelOverLowest, 
 import { planStreetRoute, STREET_DEFAULTS, streetRotation } from './streets.js';
 import { loadMapData } from './osmdata.js';
 import { loadGround } from './elevation.js';
-import { migrate, logEvent, nextAreaName, checkRing, exportProject, readProject, mergeProjects, areasToGeoJSON, areasToKML, shapesFromText, newId, categoryList, addCategory, renameCategory, deleteCategory, viewAreas, SORTS } from './project.js';
+import { migrate, logEvent, nextAreaName, checkRing, exportProject, readProject, mergeProjects, areasToGeoJSON, areasToKML, shapesFromText, newId, categoryList, addCategory, renameCategory, deleteCategory, viewAreas, SORTS, MY_COLORS_MAX } from './project.js';
 import { kmzFromTemplate, inspectTemplate, genericKmz, routeKml } from './wpml.js';
 import { loadPlaces, checkRoute, placeOf, circleRing, REACH, inCroatia } from './rules.js';
 
@@ -37,6 +37,7 @@ const defaults = () => ({
   },
   done: {}, // gridKey -> [tile ids]
   colors: {}, // gridKey -> { tile id: '#rrggbb' }: tile colours the user picks, to sort tiles for a team
+  myColors: [], // custom colours kept as one-click swatches (oldest first, at most MY_COLORS_MAX)
   showGrid: true, // the grid tiles on the map (hide them to work with a drawn area)
   showRules: true, // where drones may need permission: on the map and in the Flight card
   // drawn areas, all kept: { id, name, ring: [[lon, lat], ...], flights, done: [flight numbers], areaM2, created, updated }
@@ -1311,6 +1312,20 @@ const TILE_COLORS = [
 ];
 const colorName = (c) => (TILE_COLORS.find(([h]) => h === c) || [c, c])[1];
 
+/** Keep a colour picked from the wheel as a one-click swatch; the oldest drops off past MY_COLORS_MAX. */
+function keepMyColor(c) {
+  if (TILE_COLORS.some(([h]) => h === c) || state.myColors.includes(c)) return;
+  state.myColors = [...state.myColors, c].slice(-MY_COLORS_MAX);
+}
+
+function forgetMyColor(c) {
+  state.myColors = state.myColors.filter((x) => x !== c);
+  save();
+  const t = selectedTile();
+  if (t) renderTileColor(t);
+  toast('Removed from your colours. Tiles that have it keep it.');
+}
+
 function setTileColor(color) {
   if (!grid || !state.selected || isAreaId(state.selected)) return;
   const key = gridKey(state.grid);
@@ -1345,26 +1360,43 @@ function renderTileColor(t) {
   none.title = 'No colour';
   none.addEventListener('click', () => setTileColor(null));
   wrap.append(none);
-  for (const [hex, name] of TILE_COLORS) {
+  const swatch = (hex, title) => {
     const b = document.createElement('button');
     b.type = 'button';
     b.className = 'swatch' + (cur === hex ? ' on' : '');
     b.style.background = hex;
-    b.title = name;
+    b.title = title;
     b.setAttribute('aria-pressed', cur === hex);
     b.addEventListener('click', () => setTileColor(hex));
     wrap.append(b);
+    return b;
+  };
+  for (const [hex, name] of TILE_COLORS) swatch(hex, name);
+  // your own colours, kept from the wheel: right-click (long-press on a phone) removes one
+  for (const hex of state.myColors) {
+    const b = swatch(hex, `Your colour ${hex}. Right-click or long-press to remove it from this list`);
+    b.classList.add('mine');
+    b.addEventListener('contextmenu', (e) => {
+      e.preventDefault();
+      forgetMyColor(hex);
+    });
   }
-  // any other colour: the system colour picker
-  const custom = !!cur && !TILE_COLORS.some(([h]) => h === cur);
+  // any other colour: the system colour picker (what you pick there joins your colours)
+  const custom = !!cur && !TILE_COLORS.some(([h]) => h === cur) && !state.myColors.includes(cur);
   const lab = document.createElement('label');
   lab.className = 'swatch custom' + (custom ? ' on' : '');
-  lab.title = 'Pick any colour';
+  lab.title = `Pick any colour. It is kept here for one click next time (up to ${MY_COLORS_MAX})`;
   if (custom) lab.style.background = cur;
   const inp = document.createElement('input');
   inp.type = 'color';
   inp.value = cur || '#3fb6ff';
-  inp.addEventListener('change', () => setTileColor(inp.value.toLowerCase()));
+  inp.addEventListener('change', () => {
+    const c = inp.value.toLowerCase();
+    keepMyColor(c);
+    save();
+    if (cur === c) renderTileColor(t);
+    setTileColor(c);
+  });
   lab.append(inp);
   wrap.append(lab);
 }

@@ -28,6 +28,7 @@ export function migrate(s) {
   if (!Array.isArray(out.history)) out.history = [];
   if (!out.grids || typeof out.grids !== 'object') out.grids = {};
   out.colors = cleanColors(out.colors);
+  out.myColors = cleanMyColors(out.myColors);
   out.categories = uniqueNames([...(Array.isArray(out.categories) ? out.categories : []), ...out.areas.map((a) => a.category)]);
   if (out.activeArea && !out.areas.some((a) => a.id === out.activeArea)) out.activeArea = null;
   return out;
@@ -47,6 +48,14 @@ export function cleanColors(c) {
     if (Object.keys(keep).length) out[key] = keep;
   }
   return out;
+}
+
+/** Custom tile colours kept as swatches: hex only, no repeats, at most MY_COLORS_MAX (the newest). */
+export const MY_COLORS_MAX = 6;
+export function cleanMyColors(list) {
+  if (!Array.isArray(list)) return [];
+  const out = [...new Set(list.filter((c) => typeof c === 'string' && /^#[0-9a-f]{6}$/i.test(c)).map((c) => c.toLowerCase()))];
+  return out.slice(-MY_COLORS_MAX);
 }
 
 /** Add an entry to the history (newest last), trimmed to the last HISTORY_MAX. */
@@ -128,6 +137,8 @@ export function mergeProjects(mine, theirs) {
   for (const [key, g] of Object.entries(th.grids || {})) if (!out.grids[key]) out.grids[key] = g;
   // tile colours: theirs fill in tiles I have not coloured; mine stay
   for (const [key, cols] of Object.entries(th.colors)) out.colors[key] = { ...cols, ...(out.colors[key] || {}) };
+  // their custom colours join mine while there is room (mine first)
+  for (const c of th.myColors) if (out.myColors.length < MY_COLORS_MAX && !out.myColors.includes(c)) out.myColors.push(c);
   let added = 0;
   let updated = 0;
   const byId = new Map(out.areas.map((a) => [a.id, a]));
