@@ -3,7 +3,7 @@
 import { distanceM, wrapLon, tileFrame, makeGrid } from './grid.js';
 
 export const ROUTE_DEFAULTS = {
-  altitude: 60, // m above the ground (groundRef 'follow'), over the lowest ground ('lowest'), or above take-off
+  altitude: 40, // m above the ground (groundRef 'follow'), over the lowest ground ('lowest'), or above take-off
   groundRef: 'follow', // 'follow' | 'lowest' | 'takeoff'
   spacing: 100, // m between lines: the 360 camera sees far to both sides
   speed: 8, // m/s

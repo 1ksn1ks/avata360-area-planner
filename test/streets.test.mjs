@@ -1,7 +1,12 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { makeGrid } from '../src/grid.js';
-import { planStreetRoute, localFrame, clipSegment, simplify, buildStreetGraph, STREET_DEFAULTS } from '../src/streets.js';
+import { planStreetRoute as planWithDefaults, localFrame, clipSegment, simplify, buildStreetGraph, STREET_DEFAULTS } from '../src/streets.js';
+
+// These tests check the route logic at the heights they were written for
+// (15 m streets, 30 m garden lines), not the app's current defaults.
+const planStreetRoute = (tile, data, opts = {}, ground) =>
+  planWithDefaults(tile, data, { streetHeight: 15, gardenHeight: 30, ...opts }, ground);
 
 const ZG = { lat: 45.7845, lon: 15.9531 };
 const tile = makeGrid({ ...ZG, size: 200 }).tile(0, 0);

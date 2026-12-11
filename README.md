@@ -131,9 +131,9 @@ One flight per tile does everything: the 360 camera records all around at once, 
 only has to pass close to every side of every house.
 
 - **Street lines** fly down the middle of every street at a set **height above the street**
-  (default 15 m): the house fronts on both sides.
+  (default 40 m): the house fronts on both sides.
 - **Garden lines** (blue on the map) fly down the middle of each block, between the back
-  gardens, at the **garden line height** (default 30 m): the backs of both rows of houses and
+  gardens, at the **garden line height** (default 40 m): the backs of both rows of houses and
   their roofs. They are found from the street map alone: the ridge halfway between two
   streets, only where it is at least 10 m from any street and near houses (no lines over
   fields or parks). They are cut at the tile edge, like the streets.

@@ -12,7 +12,7 @@ import { gardenLines } from './gardens.js';
 import { coverage, COVER_DEFAULTS } from './coverage.js';
 
 export const STREET_DEFAULTS = {
-  streetHeight: 15, // m above the street
+  streetHeight: 40, // m above the street
   houseHeight: 10, // m, used for houses with no known height
   clearance: 3, // m kept above the roof of any house near the route
   roofDistance: 10, // m: houses this close (sideways) to the route count
@@ -20,7 +20,7 @@ export const STREET_DEFAULTS = {
   serviceRoads: false, // driveways, parking aisles
   pedestrian: false, // pedestrian streets and squares (often crowded)
   gardens: true, // garden lines through the middle of the blocks (backs of houses)
-  gardenHeight: 30, // m above the ground over gardens and on hops (roofs, garden trees)
+  gardenHeight: 40, // m above the ground over gardens and on hops (roofs, garden trees)
   speed: 6,
   turnSeconds: 3,
 };
