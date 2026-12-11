@@ -1,5 +1,8 @@
 # Avata Tiles
 
+**▶ Live site: https://1ksn1ks.github.io/avata360-area-planner/** (nothing to install; it runs in
+the browser, and your areas and settings stay in that browser)
+
 Plan DJI Avata 360 waypoint missions one tile at a time. Pick a start point and a tile
 size. The globe is split into tiles around that point. Press **Next tile** before each
 flight to get the nearest tile you have not flown yet, with a route down its streets (or back-and-forth lines over it),
