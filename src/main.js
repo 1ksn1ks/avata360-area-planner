@@ -31,9 +31,9 @@ const defaults = () => ({
     terrain: true,
     takeoff: 'start', // 'start' | 'here'
     speed: 6,
-    battery: 15,
+    battery: 8, // leaves time to reach the first waypoint (~2 min from the middle) and to land safely
     maxWaypoints: 200,
-    rev: 3, // settings revision: 2 = grid lines 100 m apart; 3 = grid follows the ground
+    rev: 4, // settings revision: 2 = grid lines 100 m apart; 3 = grid follows the ground; 4 = 8 min battery
   },
   done: {}, // gridKey -> [tile ids]
   showGrid: true, // the grid tiles on the map (hide them to work with a drawn area)
@@ -61,7 +61,10 @@ function load() {
       if (s.route && (s.route.rev || 1) < 2 && s.route.spacing === 40) s.route.spacing = 100;
       // the grid's default height reference became "follow the ground"
       if (s.route && (s.route.rev || 1) < 3 && (s.route.groundRef || 'lowest') === 'lowest') s.route.groundRef = 'follow';
-      return migrate({ ...d, ...s, route: { ...d.route, ...(s.route || {}) }, done: s.done || {}, areaView: { ...d.areaView, ...(s.areaView || {}) } });
+      // the old 15 min battery default becomes 8 min (~2 min to reach the first waypoint, plus a safe landing)
+      if (s.route && (s.route.rev || 1) < 4 && s.route.battery === 15) s.route.battery = 8;
+      // stamp the current revision so each change above runs only once
+      return migrate({ ...d, ...s, route: { ...d.route, ...(s.route || {}), rev: d.route.rev }, done: s.done || {}, areaView: { ...d.areaView, ...(s.areaView || {}) } });
     }
   } catch {
     // fall through to defaults

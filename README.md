@@ -178,8 +178,9 @@ Loading it is a possible next step.
 
 ## Getting the most out of one battery
 
-The **battery (min)** setting (default 15 min; DJI says up to 23 min for the Avata 360) is a
-hard budget:
+The **battery (min)** setting (default 8 min; DJI says up to 23 min for the Avata 360) is a
+hard budget. 8 min leaves room for the ~2 min it can take to reach the first waypoint from the
+middle of the area, and for a safe landing:
 
 - **Each tile is fitted to it.** If the flight would be longer, garden lines are left out,
   shortest first. A short line costs nearly as much to reach as a long one, so it sees the least
