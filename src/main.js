@@ -6,7 +6,7 @@ import { planRoute, ROUTE_DEFAULTS, fitGridSize, groundOfTile, levelOverLowest, 
 import { planStreetRoute, STREET_DEFAULTS, streetRotation } from './streets.js';
 import { loadMapData } from './osmdata.js';
 import { loadGround } from './elevation.js';
-import { migrate, logEvent, nextAreaName, checkRing, exportProject, readProject, mergeProjects, areasToGeoJSON, areasToKML, shapesFromText, newId, categoryList, addCategory, renameCategory, deleteCategory, viewAreas, SORTS, MY_COLORS_MAX } from './project.js';
+import { migrate, logEvent, nextAreaName, checkRing, exportProject, readProject, mergeProjects, areasToGeoJSON, areasToKML, shapesFromText, newId, categoryList, addCategory, renameCategory, deleteCategory, viewAreas, SORTS, MY_COLORS_MAX, ringKey } from './project.js';
 import { kmzFromTemplate, inspectTemplate, genericKmz, routeKml } from './wpml.js';
 import { loadPlaces, checkRoute, placeOf, circleRing, REACH, inCroatia } from './rules.js';
 
@@ -18,7 +18,7 @@ const defaults = () => ({
   grid: null, // { lat, lon, size, anchor, limit }
   route: {
     ...ROUTE_DEFAULTS,
-    pattern: 'streets', // 'streets' | 'grid'
+    pattern: 'grid', // 'grid' (back-and-forth lines) | 'streets'
     streetHeight: STREET_DEFAULTS.streetHeight,
     houseHeight: STREET_DEFAULTS.houseHeight,
     clearance: STREET_DEFAULTS.clearance,
@@ -33,7 +33,7 @@ const defaults = () => ({
     speed: 6,
     battery: 8, // leaves time to reach the first waypoint (~2 min from the middle) and to land safely
     maxWaypoints: 200,
-    rev: 5, // settings revision: 2 = grid lines 100 m apart; 3 = grid follows the ground; 4 = 8 min battery; 5 = 40 m heights
+    rev: 6, // settings revision: 2 = grid lines 100 m apart; 3 = grid follows the ground; 4 = 8 min battery; 5 = 40 m heights; 6 = back-and-forth lines
   },
   done: {}, // gridKey -> [tile ids]
   colors: {}, // gridKey -> { tile id: '#rrggbb' }: tile colours the user picks, to sort tiles for a team
@@ -46,6 +46,7 @@ const defaults = () => ({
   trash: [], // deleted areas, restorable from the history
   history: [], // { id, t, kind, text, data }: what was done, oldest first
   grids: {}, // gridKey -> grid settings, for every grid made (to bring one back)
+  marks: [], // flown tiles, each its own polygon: they stay where they were marked, whatever the grid does next
   projectName: 'My project',
   categories: [], // category names the user made (areas carry theirs in area.category)
   areaView: { cat: '*', sort: 'new', closed: [] }, // the area list: category shown ('*' all, '' none), order, folded groups
@@ -71,6 +72,8 @@ function load() {
         if (s.route.streetHeight === 15) s.route.streetHeight = 40;
         if (s.route.gardenHeight === 30) s.route.gardenHeight = 40;
       }
+      // the grid's default route was streets; it is back-and-forth lines now
+      if (s.route && (s.route.rev || 1) < 6 && (s.route.pattern || 'streets') === 'streets') s.route.pattern = 'grid';
       // stamp the current revision so each change above runs only once
       return migrate({ ...d, ...s, route: { ...d.route, ...(s.route || {}), rev: d.route.rev }, done: s.done || {}, areaView: { ...d.areaView, ...(s.areaView || {}) } });
     }
@@ -124,7 +127,8 @@ function renderSummaries() {
   };
   const g = state.grid;
   const rot = g ? foldRotation(g.rotation) : 0;
-  sum('sec-grid', g ? `${g.size} m tiles${rot ? ` · ${rot}°` : ''} · ${doneSet().size} flown${state.showGrid === false ? ' · hidden' : ''}` : 'no grid yet');
+  const flownN = (state.marks || []).length;
+  sum('sec-grid', g ? `${g.size} m tiles${rot ? ` · ${rot}°` : ''} · ${flownN} flown${state.showGrid === false ? ' · hidden' : ''}` : 'no grid yet');
   const r = state.route;
   sum('sec-route', r.pattern === 'grid'
     ? `Grid · ${r.altitude} m · ${r.spacing} m apart · ${r.battery} min`
@@ -158,7 +162,14 @@ function selectedTile() {
 
 function isFlown(id) {
   if (isAreaId(id)) return !!curArea() && curArea().done.includes(areaNum(id));
-  return doneSet().has(id);
+  if (doneSet().has(id)) return true;
+  const t = grid && grid.tileById(id);
+  return !!(t && markCovers(t.center.lat, t.center.lon));
+}
+
+/** A flown spot covers this point. The spot is its own shape, not a flag on the current grid. */
+function markCovers(lat, lon) {
+  return (state.marks || []).some((m) => m.ring && pointInRing([lon, lat], m.ring));
 }
 
 function doneSet() {
@@ -222,15 +233,31 @@ geolocate.on('geolocate', (e) => {
   refreshRoute();
 });
 
-function tileFeature(t, status, color = null) {
+function tileFeature(t, status, color = null, extra = null) {
+  const properties = color ? { id: t.id, label: t.label, status, color } : { id: t.id, label: t.label, status };
+  if (extra) Object.assign(properties, extra);
   return {
     type: 'Feature',
-    properties: color ? { id: t.id, label: t.label, status, color } : { id: t.id, label: t.label, status },
+    properties,
     geometry: {
       type: 'Polygon',
       coordinates: [[...t.corners, t.corners[0]]],
     },
   };
+}
+
+// Flown spots, drawn on their own like a saved area. The grid can move; these stay.
+function drawMarks() {
+  const src = map.getSource('marks');
+  if (!src) return;
+  src.setData({
+    type: 'FeatureCollection',
+    features: (state.marks || []).map((m) => ({
+      type: 'Feature',
+      properties: { id: m.id, label: m.label || '' },
+      geometry: { type: 'Polygon', coordinates: [[...m.ring, m.ring[0]]] },
+    })),
+  });
 }
 
 function limitSquare() {
@@ -268,6 +295,9 @@ function drawTiles() {
   if (!src) return;
   if (!grid) {
     src.setData({ type: 'FeatureCollection', features: [] });
+    const labels = map.getSource('tile-labels');
+    if (labels) labels.setData({ type: 'FeatureCollection', features: [] });
+    drawMarks();
     $('zoom-hint').hidden = true;
     return;
   }
@@ -307,6 +337,7 @@ function drawTiles() {
       return { type: 'Feature', properties: f.properties, geometry: { type: 'Point', coordinates: [t.center.lon, t.center.lat] } };
     }),
   });
+  drawMarks();
   map.getSource('limit').setData(limitSquare());
 }
 
@@ -399,6 +430,15 @@ map.on('load', () => {
       'line-width': ['match', ['get', 'status'], 2, 2.5, ['case', ['has', 'color'], 2, 1]],
       'line-opacity': 0.85,
     },
+  });
+  map.addSource('marks', { type: 'geojson', data: { type: 'FeatureCollection', features: [] } });
+  map.addLayer({
+    id: 'marks-fill', type: 'fill', source: 'marks',
+    paint: { 'fill-color': '#3ecf8e', 'fill-opacity': 0.42 },
+  });
+  map.addLayer({
+    id: 'marks-line', type: 'line', source: 'marks',
+    paint: { 'line-color': '#1f8a58', 'line-width': 2, 'line-opacity': 0.95 },
   });
   map.addLayer({
     id: 'tiles-label', type: 'symbol', source: 'tile-labels', minzoom: 13,
@@ -877,7 +917,20 @@ function fitTile(t) {
 }
 
 // ---------- grid ----------
+// Keep the grid's settings under its key before the origin changes, so flown
+// tiles can be drawn again on the ground they were marked on.
+function rememberGrid(g = state.grid) {
+  if (!g || !Number.isFinite(g.lat) || !Number.isFinite(g.lon)) return;
+  const key = gridKey(g);
+  if (state.grids[key]) return;
+  // only a grid that has flown tiles needs keeping; drag frames would otherwise fill this list
+  const flown = state.done[key];
+  if (!Array.isArray(flown) || !flown.length) return;
+  state.grids[key] = { lat: g.lat, lon: g.lon, size: g.size, anchor: g.anchor, rotation: foldRotation(g.rotation), limit: Math.max(0, Number(g.limit) || 0) };
+}
+
 function applyGrid(cfg, { quiet = false } = {}) {
+  rememberGrid();
   try {
     grid = makeGrid(cfg);
   } catch (err) {
@@ -903,7 +956,8 @@ function gridNote() {
   const n = doneSet().size;
   $('g-ready').hidden = !g;
   if (!g) {
-    $('g-note').textContent = 'Pick a start point on the map, choose a tile size (or Fit to battery), then Make grid.';
+    const size = $('g-size').value;
+    $('g-note').textContent = `Tile size starts at ${size} m: the biggest back-and-forth flight that fits your ${state.route.battery} min battery. Pick a start point, then Make grid.`;
     $('g-setup').open = true;
     $('t-progress').textContent = '';
     return;
@@ -915,7 +969,12 @@ function gridNote() {
     const area = g.limit > 0 ? `a ${fmtM(2 * g.limit)} square` : 'the whole globe';
     $('g-note').textContent = `${g.size} m tiles over ${area}. Drag the pink pin to move the grid.`;
   }
-  $('t-progress').textContent = n ? `${n} tile${n === 1 ? '' : 's'} flown in this grid.` : 'No tiles flown yet in this grid.';
+  const spots = (state.marks || []).length;
+  $('t-progress').textContent = spots
+    ? `${spots} spot${spots === 1 ? '' : 's'} marked flown. They stay on the map, wherever the grid moves.`
+    : n
+      ? `${n} tile${n === 1 ? '' : 's'} flown in this grid.`
+      : 'No tiles flown yet in this grid.';
 }
 
 $('g-pick').addEventListener('click', () => setPicking(!picking));
@@ -932,6 +991,34 @@ $('g-here').addEventListener('click', () => {
     { enableHighAccuracy: true, timeout: 15000 },
   );
 });
+// The lawnmower time depends only on the settings, not the map. 5% is kept
+// for flying to the tile from where you really take off.
+const GRID_FIT = 0.95;
+let sizeEdited = false; // the user typed a tile size: leave it alone
+$('g-size').addEventListener('input', () => { sizeEdited = true; });
+
+function fittedGridSize() {
+  return fitGridSize(
+    { lat: 45, lon: 15, anchor: $('g-anchor').value || 'center', rotation: num('g-rot') || 0 },
+    { ...routeOpts(), startNear: null },
+    GRID_FIT * state.route.battery * 60,
+  );
+}
+
+// A new grid is sized for the battery (8 min by default) with back-and-forth lines.
+function suggestTileSize() {
+  if (state.grid || sizeEdited || state.route.pattern !== 'grid') return;
+  let fit = null;
+  try {
+    fit = fittedGridSize();
+  } catch {
+    return;
+  }
+  if (!fit || String($('g-size').value) === String(fit.size)) return;
+  $('g-size').value = fit.size;
+  gridNote();
+}
+
 // Try tile sizes around the start point and pick the biggest whose flights
 // fit the battery: fewer flights for the same area. Tested on the start tile
 // and its neighbours to the east, north and north-east.
@@ -946,7 +1033,7 @@ $('g-fit').addEventListener('click', async () => {
     // exactly, keeping 5% for flying to the tile from where you really take off
     let fit = null;
     try {
-      fit = fitGridSize({ lat, lon, anchor: $('g-anchor').value, rotation: num('g-rot') }, { ...routeOpts(), startNear: null }, 0.95 * budget);
+      fit = fitGridSize({ lat, lon, anchor: $('g-anchor').value, rotation: num('g-rot') }, { ...routeOpts(), startNear: null }, GRID_FIT * budget);
     } catch (err) {
       return toast(err.message, true);
     }
@@ -1004,6 +1091,7 @@ $('g-fit').addEventListener('click', async () => {
 let liveTimer = 0;
 function regrid(cfg, { live = false } = {}) {
   if (!live) return applyGrid(cfg, { quiet: true });
+  rememberGrid();
   try {
     grid = makeGrid(cfg);
   } catch {
@@ -1025,7 +1113,7 @@ function regrid(cfg, { live = false } = {}) {
 function announceGrid(prev) {
   const changed = prev && gridKey(prev) !== gridKey(state.grid);
   const flownBefore = prev ? (state.done[gridKey(prev)] || []).length : 0;
-  if (changed && flownBefore) toast(`New grid. The old one (${flownBefore} flown) is kept and comes back if you set it again.`);
+  if (changed && (flownBefore || (state.marks || []).length)) toast('Grid moved. Flown spots stay where you marked them.');
 }
 
 $('g-apply').addEventListener('click', () => {
@@ -1075,7 +1163,10 @@ let rotBefore = null;
 $('g-rot').addEventListener('input', () => {
   const v = foldRotation(num('g-rot'));
   $('g-rot-v').textContent = `${v}°`;
-  if (!state.grid) return;
+  if (!state.grid) {
+    suggestTileSize();
+    return;
+  }
   if (!rotBefore) rotBefore = state.grid;
   regrid({ ...state.grid, rotation: v }, { live: true });
 });
@@ -1548,7 +1639,7 @@ $('t-next').addEventListener('click', () => {
     state.showGrid = true;
     applyGridVisibility();
   }
-  const t = nextTile(grid, doneSet(), state.grid.limit);
+  const t = nextTile(grid, doneSet(), state.grid.limit, null, (tile) => markCovers(tile.center.lat, tile.center.lon));
   if (!t) return toast('Every tile in the area limit is flown.');
   selectTile(t.id);
 });
@@ -1576,11 +1667,20 @@ $('t-done').addEventListener('click', () => {
   if (!grid || !state.selected) return;
   const key = gridKey(state.grid);
   const set = doneSet();
-  const was = set.has(state.selected);
-  if (was) set.delete(state.selected);
-  else set.add(state.selected);
-  state.done[key] = [...set];
   const tl = grid.tileById(state.selected);
+  const was = set.has(state.selected) || (tl && markCovers(tl.center.lat, tl.center.lon));
+  if (was) {
+    set.delete(state.selected);
+    if (tl) state.marks = state.marks.filter((m) => !(m.ring && pointInRing([tl.center.lon, tl.center.lat], m.ring)));
+  } else if (tl) {
+    set.add(state.selected);
+    const ring = tl.corners.map(([lon, lat]) => [lon, lat]);
+    const k = ringKey(ring);
+    if (!state.marks.some((m) => ringKey(m.ring) === k)) {
+      state.marks.push({ id: newId(), ring, label: tl.label, created: new Date().toISOString() });
+    }
+  }
+  state.done[key] = [...set];
   state.grids[key] = { ...state.grid };
   logEvent(state, was ? 'unflown' : 'flown', `${was ? 'Unmarked' : 'Flew'} tile ${tl ? tl.label : state.selected} (${state.grid.size} m grid)`, { grid: key, tile: state.selected });
   save();
@@ -2220,6 +2320,7 @@ for (const [id, key] of Object.entries(ROUTE_INPUTS)) {
     }
     state.route[key] = v;
     save();
+    suggestTileSize();
     refreshRoute();
   });
 }
@@ -2227,6 +2328,7 @@ $('r-dir').value = state.route.direction;
 $('r-dir').addEventListener('change', () => {
   state.route.direction = $('r-dir').value;
   save();
+  suggestTileSize();
   refreshRoute();
 });
 const ROUTE_CHECKS = {
@@ -2237,6 +2339,7 @@ for (const [id, key] of Object.entries(ROUTE_CHECKS)) {
   $(id).addEventListener('change', () => {
     state.route[key] = $(id).checked;
     save();
+    suggestTileSize();
     refreshRoute();
   });
 }
@@ -2262,6 +2365,7 @@ $('r-pattern').addEventListener('change', () => {
   state.route.pattern = $('r-pattern').value;
   save();
   showPattern();
+  suggestTileSize();
   refreshRoute();
 });
 $('s-takeoff').value = state.route.takeoff;
@@ -2568,6 +2672,10 @@ $('d-geojson').addEventListener('click', () => {
       if (t && t.corners) tiles.push({ type: 'Feature', properties: { kind: 'tile', id, name: `Tile ${t.label}`, flown: true, size: state.grid.size }, geometry: { type: 'Polygon', coordinates: [[...t.corners, t.corners[0]].map((c) => [c[0], c[1]])] } });
     }
   }
+  for (const m of state.marks || []) {
+    if (tiles.some((f) => ringKey(f.geometry.coordinates[0].slice(0, -1)) === ringKey(m.ring))) continue;
+    tiles.push({ type: 'Feature', properties: { kind: 'flown', id: m.id, name: m.label || 'Flown', flown: true }, geometry: { type: 'Polygon', coordinates: [[...m.ring, m.ring[0]]] } });
+  }
   if (!state.areas.length && !tiles.length) return toast('No areas or flown tiles to export yet.', true);
   download(`${slug(state.projectName)}-areas-${stamp()}.geojson`, JSON.stringify(areasToGeoJSON(state.areas, tiles), null, 1), 'application/geo+json');
 });
@@ -2671,6 +2779,7 @@ if (state.grid) {
   applyGrid(state.grid, { quiet: true });
 } else {
   showRotation(0);
+  suggestTileSize();
   gridNote();
 }
 renderTemplate();

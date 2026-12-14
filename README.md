@@ -3,10 +3,11 @@
 **▶ Live site: https://1ksn1ks.github.io/avata360-area-planner/** (nothing to install; it runs in
 the browser, and your areas and settings stay in that browser)
 
-Plan DJI Avata 360 waypoint missions one tile at a time. Pick a start point and a tile
-size. The globe is split into tiles around that point. Press **Next tile** before each
-flight to get the nearest tile you have not flown yet, with a route down its streets (or back-and-forth lines over it),
-ready as a DJI Fly mission file.
+Plan DJI Avata 360 waypoint missions one tile at a time. Pick a start point. The globe
+is split into tiles around that point, sized so one back-and-forth flight fits the battery
+(8 min by default). Press **Next tile** before each flight to get the nearest tile you have
+not flown yet, with back-and-forth lines over it (or a route down its streets), ready as a
+DJI Fly mission file.
 
 The globe is the same as in step_by_step: MapLibre, the OpenFreeMap Liberty style and the
 globe projection, with the same base layers held back on the zoomed-out globe.
@@ -27,8 +28,8 @@ From top to bottom, in three numbered steps and then the extras:
 3. **Send to drone**: set up once (your computer, the folder path, the DJI Fly mission ID); then
    each flight is Download KMZ, drag, Replace.
 
-Under **More**: **Flight settings** (pattern, heights, speed and battery; the rest under **More
-settings**) and **Save & share** (project files, map files (GeoJSON / KML) and the history).
+**Flight settings** (pattern, heights, speed and battery; the rest under **More settings**) sit
+under Tiles. **Save & share** (project files, map files (GeoJSON / KML) and the history) is under **More**.
 
 New users get a three-step **Getting started** box; the **?** at the top brings it back.
 
@@ -70,8 +71,7 @@ npm run build    # static site in dist/
   for one click next time (up to 6; the oldest drops off; right-click or long-press one to remove it). Use colours to sort tiles into groups, such as
   one colour per team member, day or client. A coloured tile keeps its colour on the map; its
   outline still shows blue when picked and green when flown.
-- Flown tiles and tile colours are kept per grid (start point + size + anchor + rotation). Changing the grid starts a new
-  list, and the old list comes back if you set the same grid again. **Save project file** (Save & share card) writes
+- **Flown spots are their own shapes**, like an area you draw. Mark flown and that square is saved on the ground. Moving, turning or resizing the grid leaves it there. It does not come back only when the grid sits on the old start point. **Save project file** (Save & share card) writes
   everything to a JSON file.
 
 ## My areas
@@ -194,12 +194,15 @@ middle of the area, and for a safe landing:
   shortest first. A short line costs nearly as much to reach as a long one, so it sees the least
   per minute. The longest left-out lines are then put back while they still fit. Streets are
   never left out. The panel says what was dropped.
-- **Fit to battery** (next to the tile size) tries tile sizes around the start point and picks
-  the biggest whose flights take at most 90% of the battery on average. Fewer, bigger tiles
-  mean fewer flights for the same area. With the **grid** pattern the time depends only on
-  the settings (height, line spacing, speed, margin, crosshatch), not the map, so it is fitted
-  exactly: the biggest size, to 10 m, whose flight takes at most 95% of the battery, taking off
-  in the middle of the tile.
+- **A new grid starts at that size.** The default pattern is back-and-forth lines, and the
+  tile size box is already the biggest flight that fits the battery (about 310 m at the
+  defaults: 40 m high, lines 100 m apart, 6 m/s). **Fit to battery** recomputes it after you
+  change the battery, speed, spacing or overlap. With the street pattern it instead tries
+  sizes around the start point and picks the biggest whose flights take at most 90% of the
+  battery on average. Fewer, bigger tiles mean fewer flights for the same area. The grid
+  pattern's time depends only on the settings, not the map, so it is fitted exactly: the
+  biggest size, to 10 m, whose flight takes at most 95% of the battery, taking off in the
+  middle of the tile.
 - **Turns at waypoints** are timed from your DJI Fly template: about 1 s for flying through in
   curves, 3 s where the drone stops at each waypoint (and for the generic KMZ). DJI Fly's own
   waypoints are reported to fly curves.

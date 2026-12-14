@@ -1,8 +1,31 @@
 // Saved data: drawn areas (kept, named, restorable), the history of what was
 // done, project files to share, and shapes in and out as GeoJSON / KML.
 // No DOM here, so it runs in Node tests too.
-import { areaPlane } from './grid.js';
+import { areaPlane, makeGrid } from './grid.js';
 import { ringArea, ringSelfCrosses } from './geom.js';
+
+/** A flown spot's outline, stable enough that the same square is stored once. */
+export const ringKey = (ring) => ring.map(([lon, lat]) => `${Number(lon).toFixed(5)},${Number(lat).toFixed(5)}`).join(';');
+
+/**
+ * Flown spots, each its own polygon: hex-free records with a ring of at least
+ * 3 points. The same outline is kept once, the first copy wins.
+ */
+export function cleanMarks(list) {
+  const out = [];
+  const seen = new Set();
+  if (!Array.isArray(list)) return out;
+  for (const m of list) {
+    if (!m || !Array.isArray(m.ring) || m.ring.length < 3) continue;
+    const ring = m.ring.map(([lon, lat]) => [Number(lon), Number(lat)]).filter(([lon, lat]) => Number.isFinite(lon) && Number.isFinite(lat) && Math.abs(lat) <= 90);
+    if (ring.length < 3) continue;
+    const k = ringKey(ring);
+    if (seen.has(k)) continue;
+    seen.add(k);
+    out.push({ id: typeof m.id === 'string' && m.id ? m.id : newId(), ring, label: typeof m.label === 'string' ? m.label : '', created: m.created || now() });
+  }
+  return out;
+}
 
 export const PROJECT_FORMAT = 1;
 const HISTORY_MAX = 2000;
@@ -31,6 +54,13 @@ export function migrate(s) {
   out.myColors = cleanMyColors(out.myColors);
   out.categories = uniqueNames([...(Array.isArray(out.categories) ? out.categories : []), ...out.areas.map((a) => a.category)]);
   if (out.activeArea && !out.areas.some((a) => a.id === out.activeArea)) out.activeArea = null;
+  // flown tiles are their own spots, like a drawn area: the polygon is the record,
+  // so it stays where it was marked after the grid moves. Old per-grid lists are folded in.
+  const fromGrids = flownFootprints(out.done, out.grids, null).map((f) => ({
+    ring: f.corners.map(([lon, lat]) => [Number(lon), Number(lat)]),
+    label: f.label,
+  }));
+  out.marks = cleanMarks([...(Array.isArray(out.marks) ? out.marks : []), ...fromGrids]);
   return out;
 }
 
@@ -117,6 +147,34 @@ export function readProject(obj) {
 const sortedUnion = (a = [], b = []) => [...new Set([...a, ...b])].sort((x, y) => (typeof x === 'number' && typeof y === 'number' ? x - y : String(x).localeCompare(String(y))));
 
 /**
+ * Flown tiles of every saved grid except `exceptKey`, as polygons on the ground.
+ * Moving, turning or resizing the grid changes its key; these stay where they
+ * were marked. A grid with no saved settings cannot be rebuilt and is skipped.
+ * @returns {{ key, id, label, corners, center, size }[]}
+ */
+export function flownFootprints(done, grids, exceptKey = null) {
+  const out = [];
+  if (!done || typeof done !== 'object') return out;
+  for (const [key, ids] of Object.entries(done)) {
+    if (key === exceptKey || !Array.isArray(ids) || !ids.length) continue;
+    const cfg = grids && grids[key];
+    if (!cfg) continue;
+    let g;
+    try {
+      g = makeGrid(cfg);
+    } catch {
+      continue;
+    }
+    for (const id of ids) {
+      const t = g.tileById(id);
+      if (!t || !t.corners) continue;
+      out.push({ key, id, label: t.label, corners: t.corners, center: t.center, size: cfg.size });
+    }
+  }
+  return out;
+}
+
+/**
  * Merge someone else's project into mine. Nothing of mine is lost:
  * - flown tiles: the union, per grid;
  * - areas: theirs are added; an area we both have (same id) keeps the newer
@@ -135,6 +193,8 @@ export function mergeProjects(mine, theirs) {
     flownAdded += out.done[key].length - before;
   }
   for (const [key, g] of Object.entries(th.grids || {})) if (!out.grids[key]) out.grids[key] = g;
+  // flown spots are their own shapes: keep every outline, mine and theirs
+  out.marks = cleanMarks([...(out.marks || []), ...(th.marks || [])]);
   // tile colours: theirs fill in tiles I have not coloured; mine stay
   for (const [key, cols] of Object.entries(th.colors)) out.colors[key] = { ...cols, ...(out.colors[key] || {}) };
   // their custom colours join mine while there is room (mine first)

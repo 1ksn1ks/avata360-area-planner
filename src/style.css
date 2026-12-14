@@ -32,6 +32,7 @@ html, body { margin: 0; height: 100%; background: #0b0e13; color: var(--text);
 .sub { margin: 2px 0 10px; color: var(--muted); }
 
 .card { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; margin-bottom: 10px; }
+#sec-grid, #sec-area { margin-bottom: 6px; }
 .card h2 { margin: 0; font-size: 12px; letter-spacing: 0.12em; color: var(--muted); }
 .card-head {
   display: flex; align-items: baseline; gap: 10px; width: 100%; padding: 0; margin: 0;

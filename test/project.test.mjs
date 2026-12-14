@@ -1,9 +1,52 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { migrate, logEvent, nextAreaName, checkRing, exportProject, readProject, mergeProjects, areasToGeoJSON, areasToKML, shapesFromText, categoryList, addCategory, renameCategory, deleteCategory, viewAreas, fold } from '../src/project.js';
+import { migrate, logEvent, nextAreaName, checkRing, exportProject, readProject, mergeProjects, areasToGeoJSON, areasToKML, shapesFromText, categoryList, addCategory, renameCategory, deleteCategory, viewAreas, fold, flownFootprints, ringKey } from '../src/project.js';
+import { makeGrid } from '../src/grid.js';
 
 // about 150 × 110 m near Zagreb
 const RING = [[15.99, 45.82], [15.992, 45.82], [15.992, 45.821], [15.99, 45.821]];
+
+test('a flown tile becomes its own spot and stays after the grid moves', () => {
+  const origin = { lat: 45.8, lon: 15.99, size: 200, anchor: 'center', rotation: 0, limit: 0 };
+  const g = makeGrid(origin);
+  const t = g.tile(0, 0);
+  const key = '45.8000000|15.9900000|200|center';
+  const s = migrate({ done: { [key]: [t.id] }, grids: { [key]: origin } });
+  assert.equal(s.marks.length, 1);
+  assert.equal(ringKey(s.marks[0].ring), ringKey(t.corners));
+  const id = s.marks[0].id;
+  // loading again does not add a second copy, and the spot keeps its id
+  const again = migrate(s);
+  assert.equal(again.marks.length, 1);
+  assert.equal(again.marks[0].id, id);
+  // the spot does not depend on the grid still sitting there
+  const moved = migrate({ ...s, grid: { ...origin, lat: origin.lat + 0.02 } });
+  assert.equal(moved.marks.length, 1);
+  assert.equal(ringKey(moved.marks[0].ring), ringKey(t.corners));
+});
+
+test('flown tiles stay on the ground when the grid moves', () => {
+  const origin = { lat: 45.8, lon: 15.99, size: 200, anchor: 'center', rotation: 0, limit: 0 };
+  const g = makeGrid(origin);
+  const t = g.tile(0, 0);
+  const key = '45.8000000|15.9900000|200|center';
+  const moved = '45.8100000|15.9900000|200|center';
+  const feet = flownFootprints({ [key]: [t.id] }, { [key]: origin }, moved);
+  assert.equal(feet.length, 1);
+  assert.equal(feet[0].id, t.id);
+  assert.deepEqual(feet[0].corners, t.corners);
+  // the grid you are on is drawn by itself, not a second time as a leftover
+  assert.equal(flownFootprints({ [key]: [t.id] }, { [key]: origin }, key).length, 0);
+  // a moved grid with no saved settings cannot be rebuilt
+  assert.equal(flownFootprints({ [key]: [t.id] }, {}, moved).length, 0);
+  // turning the grid leaves the same squares behind
+  const turned = makeGrid({ ...origin, rotation: 12 });
+  const tt = turned.tile(1, 0);
+  const turnKey = '45.8000000|15.9900000|200|center|12';
+  const stay = flownFootprints({ [turnKey]: [tt.id] }, { [turnKey]: { ...origin, rotation: 12 } }, key);
+  assert.equal(stay.length, 1);
+  assert.deepEqual(stay[0].corners, tt.corners);
+});
 
 test('old saved data: the single drawn area becomes the first saved area', () => {
   const s = migrate({ done: { k: ['0,0'] }, area: { ring: RING, flights: 2, done: [1], areaM2: 17000 } });

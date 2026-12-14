@@ -337,7 +337,7 @@ export function inSquare(c, p, halfM) {
  * `limitM` (0 = whole globe) is the half-side of a square around the start
  * point: only tiles whose centre is inside it are offered.
  */
-export function nextTile(grid, done, limitM = 0, from = null) {
+export function nextTile(grid, done, limitM = 0, from = null, blocked = null) {
   const start = { lat: grid.cfg.lat, lon: grid.cfg.lon };
   const origin = from || start;
   const max = limitM > 0 ? limitM * Math.SQRT2 + distanceM(origin, start) : grid.turned ? TURNED_MAX * Math.SQRT2 + distanceM(origin, start) : Math.PI * EARTH_R;
@@ -347,7 +347,7 @@ export function nextTile(grid, done, limitM = 0, from = null) {
     let best = null;
     let bestD = Infinity;
     for (const t of tiles) {
-      if (done.has(t.id)) continue;
+      if (done.has(t.id) || (blocked && blocked(t))) continue;
       if (!grid.inLimit(t.center, limitM)) continue;
       const d = distanceM(origin, t.center);
       if (d > r) continue;

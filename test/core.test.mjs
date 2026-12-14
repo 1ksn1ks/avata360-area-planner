@@ -271,6 +271,27 @@ test('lawnmower lines turn with a turned tile', () => {
   assert.ok(Math.abs(distanceM(a, b) - 200) < 0.5);
 });
 
+test('default grid: back-and-forth lines sized for an 8 min battery', async () => {
+  const { fitGridSize, planRoute } = await import('../src/route.js');
+  // the app defaults in main.js: 40 m, lines 100 m apart, 6 m/s, 10 m overlap, 8 min, 5% kept
+  const opts = { altitude: 40, spacing: 100, speed: 6, margin: 10, direction: 'auto', crosshatch: false, turnSeconds: 4 };
+  const budget = 0.95 * 8 * 60;
+  const fit = fitGridSize({ ...ZG }, opts, budget);
+  assert.equal(fit.size, 310);
+  assert.ok(fit.seconds <= budget && fit.seconds > budget - 40, JSON.stringify(fit));
+  const bigger = makeGrid({ ...ZG, size: 320 }).tileAt(ZG.lat, ZG.lon);
+  assert.ok(planRoute(bigger, { ...opts, startNear: bigger.center }).seconds > budget);
+  const t = makeGrid({ ...ZG, size: fit.size }).tileAt(ZG.lat, ZG.lon);
+  const r = planRoute(t, { ...opts, startNear: t.center });
+  assert.equal(r.waypoints.length % 2, 0);
+  const bearing = (a, b) => Math.atan2(b.lon - a.lon, b.lat - a.lat);
+  const turn = (a, b) => Math.abs(Math.atan2(Math.sin(b - a), Math.cos(b - a)));
+  // each line runs back the way the previous line went
+  const b0 = bearing(r.waypoints[0], r.waypoints[1]);
+  const b1 = bearing(r.waypoints[2], r.waypoints[3]);
+  assert.ok(turn(b0, b1) > Math.PI - 0.2, `lines should reverse, got ${turn(b0, b1)}`);
+});
+
 test('fit to battery, grid pattern: the biggest tile whose lawnmower fits', async () => {
   const { fitGridSize } = await import('../src/route.js');
   const opts = { altitude: 60, spacing: 40, speed: 8, margin: 10 };
