@@ -1151,8 +1151,7 @@ $('g-apply').addEventListener('click', () => {
       renderData();
     }
     $('g-setup').open = false; // the grid is ready: Next tile is what matters now
-    const t = grid.tile(0, 0);
-    if (t) fitTile(t);
+    // the map stays where it is (the user asked): no zoom to the first tile
   }
 });
 
@@ -1168,6 +1167,9 @@ function useGrid(key) {
   showRotation(foldRotation(g.rotation || 0));
   $('g-apply').click();
   setShowGrid(true);
+  // an old grid may be anywhere: show it (Make grid itself leaves the map alone)
+  const t = grid && state.grid && state.grid.lat === g.lat && state.grid.lon === g.lon ? grid.tile(0, 0) : null;
+  if (t) fitTile(t);
 }
 
 // Rotation: the slider turns the grid live once there is one.
