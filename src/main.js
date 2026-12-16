@@ -9,6 +9,7 @@ import { loadGround } from './elevation.js';
 import { migrate, logEvent, nextAreaName, checkRing, exportProject, readProject, mergeProjects, areasToGeoJSON, areasToKML, shapesFromText, newId, categoryList, addCategory, renameCategory, deleteCategory, viewAreas, SORTS, MY_COLORS_MAX, ringKey } from './project.js';
 import { kmzFromTemplate, inspectTemplate, genericKmz, routeKml } from './wpml.js';
 import { loadPlaces, checkRoute, placeOf, circleRing, REACH, inCroatia } from './rules.js';
+import { parsePlace, recoverNearest, decodeCode, encodeCode, addressTries } from './goto.js';
 
 const STORE = 'avata-tiles:v1';
 const MAX_DRAWN = 3000;
@@ -2799,3 +2800,190 @@ renderData();
     toast(flash);
   }
 }
+
+// ---------- go to a place ----------
+// A search bar on the map: paste coordinates, a plus code (MGR9+QW Dol), a
+// Google Maps link or an address, and the map flies there. The grid stays as
+// it is (it covers the whole globe, so there are tiles wherever you go).
+// Addresses and the town after a short plus code are looked up on
+// OpenStreetMap's Nominatim: one request at a time, a second apart (their rule).
+let gotoMarker = null;
+let gotoRun = 0; // a newer search cancels an older one
+let gotoChoices = [];
+let gotoPick = 0;
+let gotoAltsOpen = false; // the "other matches" list stays open while you try them
+let lastNominatim = 0;
+
+const fmtLL = (lat, lon) => `${lat.toFixed(6)}, ${lon.toFixed(6)}`;
+const shortName = (r) => (r.display_name || '').split(',').map((s) => s.trim()).filter(Boolean).slice(0, 4).join(', ');
+
+async function nominatim(q) {
+  const wait = lastNominatim + 1100 - Date.now();
+  if (wait > 0) await new Promise((r) => setTimeout(r, wait));
+  lastNominatim = Date.now();
+  // prefer places in or near the view (results elsewhere still come, just later)
+  const c = map.getCenter();
+  let w = c.lng - 2, e = c.lng + 2, s = c.lat - 1.5, n = c.lat + 1.5;
+  if (map.getZoom() >= 7) {
+    const b = map.getBounds();
+    w = b.getWest(); e = b.getEast(); s = b.getSouth(); n = b.getNorth();
+  }
+  const url = 'https://nominatim.openstreetmap.org/search?format=jsonv2&limit=8&addressdetails=1'
+    + `&viewbox=${w.toFixed(4)},${n.toFixed(4)},${e.toFixed(4)},${s.toFixed(4)}&q=${encodeURIComponent(q)}`;
+  const res = await fetch(url, { headers: { Accept: 'application/json' } });
+  if (!res.ok) throw new Error(`address search answered ${res.status}`);
+  return res.json();
+}
+
+/** Look an address up; when the full one isn't found, drop its first part ("Dol 2, …" → "10454, Dol"). */
+async function findAddress(text, run) {
+  const pc = (text.match(/\b\d{4,6}\b/) || [])[0]; // a postcode: results with another one are other places
+  const tries = addressTries(text);
+  for (let i = 0; i < tries.length; i++) {
+    if (run !== gotoRun) return null;
+    let found = await nominatim(tries[i]);
+    if (pc) found = found.filter((r) => !r.address?.postcode || r.address.postcode.replace(/\s/g, '') === pc);
+    // a place named exactly as typed ("Dol") before ones that only contain it ("Šestinski dol")
+    const plain = (x) => String(x || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/đ/gi, 'd').toLowerCase().trim();
+    const words = new Set(tries[i].split(',').map(plain));
+    found = found.map((r, k) => ({ r, k, named: words.has(plain(r.name)) }))
+      .sort((a, b) => (b.named - a.named) || (a.k - b.k)).map((x) => x.r);
+    if (found.length) return { found, used: tries[i], exact: i === 0 };
+  }
+  return { found: [], used: null, exact: false };
+}
+
+function gotoShow(html, error = false) {
+  const out = $('goto-out');
+  out.innerHTML = html;
+  out.classList.toggle('error', error);
+  out.hidden = !html;
+}
+
+function gotoClear() {
+  gotoRun++;
+  gotoAltsOpen = false;
+  gotoChoices = [];
+  gotoShow('');
+  if (gotoMarker) gotoMarker.remove();
+  gotoMarker = null;
+}
+
+function gotoRender(note = '') {
+  const p = gotoChoices[gotoPick];
+  const code = p.code || encodeCode(p.lat, p.lon);
+  let html = `<div class="goto-head"><div><b>${esc(p.label)}</b>
+    <span class="goto-coords">${fmtLL(p.lat, p.lon)} · ${esc(code)}</span></div>
+    <button type="button" class="goto-x" data-goto="copy" title="Copy the coordinates">Copy</button>
+    <button type="button" class="goto-x" data-goto="clear" title="Remove the pin">✕</button></div>`;
+  if (note) html += `<div class="goto-note">${esc(note)}</div>`;
+  if (gotoChoices.length > 1) {
+    // folded, so on a phone the list doesn't cover the map
+    html += `<details class="goto-alts"${gotoAltsOpen ? ' open' : ''}><summary>Not this one? ${gotoChoices.length - 1} other match${gotoChoices.length === 2 ? '' : 'es'}</summary>`
+      + gotoChoices.map((c, i) => `<button type="button" data-goto="${i}" class="${i === gotoPick ? 'on' : ''}">${esc(c.label)}</button>`).join('')
+      + '</details>';
+  }
+  if (p.osm) html += '<div class="goto-attr">Search: <a href="https://nominatim.openstreetmap.org/" target="_blank" rel="noopener">Nominatim</a> · © OpenStreetMap contributors</div>';
+  gotoShow(html);
+}
+
+function gotoFly(i, note = '') {
+  gotoPick = i;
+  const p = gotoChoices[i];
+  if (!gotoMarker) {
+    const el = document.createElement('div');
+    el.className = 'goto-marker';
+    el.title = 'The place you searched for';
+    gotoMarker = new maplibregl.Marker({ element: el, anchor: 'bottom', offset: [0, -4] });
+  }
+  gotoMarker.setLngLat([p.lon, p.lat]).addTo(map);
+  gotoRender(note);
+  // land the pin in the part of the map the panel and this box don't cover
+  const panel = $('panel');
+  const open = panel.getClientRects().length > 0; // shown (offsetParent is always null for a fixed box)
+  const pr = open ? panel.getBoundingClientRect() : null;
+  const top = $('goto').getBoundingClientRect().bottom;
+  const left = pr && window.innerWidth > 700 ? pr.right : 0;
+  const bottom = pr && window.innerWidth <= 700 ? window.innerHeight - pr.top : 0;
+  map.flyTo({
+    center: [p.lon, p.lat],
+    zoom: Math.max(16, Math.min(17, map.getZoom() + 4)),
+    offset: [left / 2, (top - bottom) / 2],
+    maxDuration: 4000, // across a continent, don't make them wait
+    essential: true,
+  });
+}
+
+async function gotoSearch(text) {
+  const run = ++gotoRun;
+  gotoAltsOpen = false;
+  const what = parsePlace(text);
+  if (what.kind === 'error') return gotoShow(esc(what.message), true);
+  if (what.kind === 'point') {
+    gotoChoices = [{ lat: what.lat, lon: what.lon, code: what.code || null, label: what.code ? `Plus code ${what.code}` : (what.how === 'coordinates' ? 'Coordinates' : what.how) }];
+    return gotoFly(0);
+  }
+  gotoShow('<span class="goto-coords">Searching…</span>');
+  try {
+    if (what.kind === 'short') {
+      // a short code is only unique within ~50 km: place it near the town, or near the map's centre
+      let refs = [];
+      let note = '';
+      if (what.locality) {
+        const r = await findAddress(what.locality, run);
+        if (!r || run !== gotoRun) return;
+        refs = r.found.map((f) => ({ lat: +f.lat, lon: +f.lon, name: shortName(f) }));
+        if (!refs.length) note = `“${what.locality}” wasn't found, so the code is read near the map's centre.`;
+      }
+      if (!refs.length) {
+        const c = map.getCenter();
+        refs = [{ lat: c.lat, lon: c.lng, name: null }];
+        if (!what.locality) note = 'A short plus code is read near the map’s centre. If this isn’t the place, add the town after the code, as Google shows it (MGR9+QW Dol).';
+      }
+      const seen = new Set();
+      gotoChoices = [];
+      for (const ref of refs) {
+        const full = recoverNearest(what.code, ref.lat, ref.lon);
+        if (seen.has(full)) continue;
+        seen.add(full);
+        const d = decodeCode(full);
+        gotoChoices.push({ lat: d.lat, lon: d.lon, code: full, osm: !!ref.name, label: ref.name ? `${what.code} · ${ref.name}` : `Plus code ${full}` });
+      }
+      return gotoFly(0, note);
+    }
+    // an address
+    const r = await findAddress(what.text, run);
+    if (!r || run !== gotoRun) return;
+    if (!r.found.length) {
+      return gotoShow(`Nothing found for “${esc(what.text)}”. Try the plus code or the coordinates from Google Maps: they always work.`, true);
+    }
+    gotoChoices = r.found.map((f) => ({ lat: +f.lat, lon: +f.lon, code: null, osm: true, label: shortName(f) }));
+    const note = r.exact ? '' : `The full address isn't on OpenStreetMap, so this is “${r.used}”. For the exact spot, paste the plus code or the coordinates.`;
+    gotoFly(0, note);
+  } catch (err) {
+    if (run === gotoRun) gotoShow(`Search failed: ${esc(err.message)}. Coordinates and plus codes work without it.`, true);
+  }
+}
+
+$('goto').addEventListener('submit', (e) => {
+  e.preventDefault();
+  const q = $('goto-q').value.trim();
+  if (q) gotoSearch(q);
+});
+$('goto-q').addEventListener('keydown', (e) => {
+  if (e.key === 'Escape') { $('goto-q').value = ''; gotoClear(); }
+});
+$('goto-q').addEventListener('search', () => { if (!$('goto-q').value) gotoClear(); }); // the field's own ✕
+$('goto-out').addEventListener('click', (e) => {
+  const b = e.target.closest('[data-goto]');
+  if (!b) return;
+  const act = b.dataset.goto;
+  if (act === 'clear') { $('goto-q').value = ''; gotoClear(); return; }
+  if (act === 'copy') {
+    const p = gotoChoices[gotoPick];
+    navigator.clipboard.writeText(fmtLL(p.lat, p.lon)).then(() => toast('Coordinates copied'), () => toast('Copy failed', true));
+    return;
+  }
+  gotoAltsOpen = true;
+  gotoFly(Number(act));
+});

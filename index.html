@@ -306,6 +306,15 @@
   </aside>
   <button id="panel-toggle" class="panel-toggle" aria-expanded="true" aria-controls="panel">Map</button>
 
+  <form id="goto" class="goto" role="search" autocomplete="off">
+    <div class="goto-bar">
+      <input id="goto-q" type="search" placeholder="Go to: coordinates, plus code or address" aria-label="Go to a place"
+        title="Paste coordinates (45.69194, 15.51981), a Google plus code (MGR9+QW Dol), a Google Maps link or an address" />
+      <button id="goto-go" type="submit" class="primary">Go</button>
+    </div>
+    <div id="goto-out" class="goto-out" hidden></div>
+  </form>
+
   <div id="zoom-hint" class="zoom-hint" hidden>Zoom in to see the tiles</div>
   <div id="toast" class="toast" role="status" aria-live="polite"></div>
 

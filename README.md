@@ -42,6 +42,23 @@ npm test         # grid, routes, streets and KMZ tests (Node)
 npm run build    # static site in dist/
 ```
 
+## Go to a place
+
+The search bar at the top of the map flies the map to a place and drops a yellow pin. The grid
+does not move: it covers the whole globe, so there are tiles wherever you go. It reads:
+
+- **Coordinates**: `45.6919, 15.5198`, `45,6919; 15,5198`, `45.6919 N 15.5198 E`, or
+  degrees, minutes and seconds `45°41'31"N 15°31'11"E`. Longitude first is fine when it's over 90.
+- **Google plus codes**: full (`8FQQMGR9+QW`) or short with the town, as Google Maps shows it
+  (`MGR9+QW Dol`). A short code alone is read near the map's centre. Plus codes are decoded in the
+  page itself (`src/goto.js`, checked against Google's own library), with no library and no network.
+- **Google Maps links** with the place in them (`google.com/maps/place/…`, `?q=lat,lon`). Short
+  `maps.app.goo.gl` links can't be opened from a web page.
+- **Addresses**, looked up on OpenStreetMap's Nominatim. When the house isn't on OpenStreetMap
+  the first part is dropped (`Dol 2, 10454, Dol` → `10454, Dol`), and a postcode rules out places
+  with another one. Places near the current view come first; the others are listed under
+  "Not this one?". For the exact spot, paste the plus code or the coordinates.
+
 ## The grid
 
 - **Start point**: tile `R0 C0` is centred on it, or has it as its south-west corner. Drag
