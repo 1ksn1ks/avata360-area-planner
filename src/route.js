@@ -267,3 +267,31 @@ export function followGround(route, ground, takeoff, altitude, { passSeconds = 0
     },
   };
 }
+
+/**
+ * The same flight the other way round: the finish becomes the start.
+ * DJI Fly measures heights from the take-off spot. When the drone takes off
+ * at the route's first waypoint (`rebase`), that spot moves to the old
+ * finish, so every height is re-measured from the ground there (alt − agl
+ * at a waypoint is its ground above the take-off ground). When it takes off
+ * somewhere else (where you are now), the heights stay as they are.
+ * The path, its length and the coverage are the same; only the order changes.
+ */
+export function reverseRoute(route, rebase) {
+  if (!route || !route.waypoints || route.waypoints.length < 2) return route;
+  const wps = route.waypoints.slice().reverse();
+  const first = wps[0];
+  const shift = rebase && Number.isFinite(first.agl) ? Math.round((first.alt - first.agl) * 10) / 10 : 0;
+  const waypoints = shift ? wps.map((w) => ({ ...w, alt: Math.round((w.alt - shift) * 10) / 10 })) : wps;
+  const out = { ...route, waypoints, reversed: true };
+  if (Array.isArray(route.legKinds)) out.legKinds = route.legKinds.slice().reverse();
+  if (rebase && route.takeoff) out.takeoff = { lat: first.lat, lon: first.lon };
+  if (shift) {
+    const alts = waypoints.map((w) => w.alt);
+    const lo = Math.min(...alts);
+    const hi = Math.max(...alts);
+    if (route.ground) out.ground = { ...route.ground, takeoff: route.ground.takeoff + shift, alt: alts[0], altMin: lo, altMax: hi };
+    if (route.stats) out.stats = { ...route.stats, altMin: lo, altMax: hi };
+  }
+  return out;
+}

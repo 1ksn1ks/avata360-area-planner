@@ -83,6 +83,12 @@ does not move: it covers the whole globe, so there are tiles wherever you go. It
   centre is inside it are offered. 0 means the whole globe.
 - **Next tile**: the nearest tile to the start point that is not marked flown. Repeating it
   grows outward ring by ring.
+- **Swap start and finish** (Flight card): fly the flight the other way round, so it ends (or
+  starts) on the side nearer you. If the battery or the link gets weak late in the flight, the
+  drone is already close. Kept per flight (tile or area flight) and in the project file. When you
+  take off at the green start point, heights are re-measured from the new start: on a slope that
+  can put waypoints below the take-off spot, and the card warns. "Where you are now" heights stay
+  as they are.
 - **Tile colour** (under Mark flown): give the picked tile a colour, from the swatches or any
   colour with the colour wheel; **×** takes it off. A colour from the wheel is kept as a swatch
   for one click next time (up to 6; the oldest drops off; right-click or long-press one to remove it). Use colours to sort tiles into groups, such as

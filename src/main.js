@@ -2,7 +2,7 @@ import { createGlobe } from './globe.js';
 import { makeGrid, nextTile, distanceM, wrapLon, M_PER_DEG, foldRotation, boxAround, areaPlane } from './grid.js';
 import { planArea } from './area.js';
 import { ringSelfCrosses, ringArea, pointInRing } from './geom.js';
-import { planRoute, ROUTE_DEFAULTS, fitGridSize, groundOfTile, levelOverLowest, followGround } from './route.js';
+import { planRoute, ROUTE_DEFAULTS, fitGridSize, groundOfTile, levelOverLowest, followGround, reverseRoute } from './route.js';
 import { planStreetRoute, STREET_DEFAULTS, streetRotation } from './streets.js';
 import { loadMapData } from './osmdata.js';
 import { loadGround } from './elevation.js';
@@ -39,6 +39,7 @@ const defaults = () => ({
   done: {}, // gridKey -> [tile ids]
   colors: {}, // gridKey -> { tile id: '#rrggbb' }: tile colours the user picks, to sort tiles for a team
   myColors: [], // custom colours kept as one-click swatches (oldest first, at most MY_COLORS_MAX)
+  reversed: {}, // flight key -> true: start and finish swapped (fly it the other way round)
   showGrid: true, // the grid tiles on the map (hide them to work with a drawn area)
   showRules: true, // where drones may need permission: on the map and in the Flight card
   // drawn areas, all kept: { id, name, ring: [[lon, lat], ...], flights, done: [flight numbers], areaM2, created, updated }
@@ -155,6 +156,20 @@ const isAreaId = (id) => typeof id === 'string' && id.startsWith('area:');
 const areaNum = (id) => Number(String(id).slice(5));
 
 /** The selected tile: a grid tile, or one flight of the drawn area. */
+// ---------- start and finish: fly a flight the other way round ----------
+// So the drone ends (or starts) on the side nearer you: if the battery or the
+// link gets weak late in the flight, it is already close. Kept per flight.
+function flightKey(id = state.selected) {
+  if (!id) return null;
+  if (isAreaId(id)) return curArea() ? `area|${curArea().id}|${areaNum(id)}` : null;
+  return state.grid ? `${gridKey(state.grid)}|${id}` : null;
+}
+const isReversed = (id = state.selected) => !!state.reversed[flightKey(id)];
+// heights are re-measured from the new first waypoint only when you take off there
+const rebaseOnSwap = () => !(state.route.takeoff === 'here' && userLoc);
+const directed = (route) => (route && isReversed() ? reverseRoute(route, rebaseOnSwap()) : route);
+let infoTile = null; // the flight the Flight card shows
+
 function selectedTile() {
   if (!state.selected) return null;
   if (isAreaId(state.selected)) return areaPlan && areaPlan.ok ? areaPlan.pieces[areaNum(state.selected) - 1] || null : null;
@@ -1324,7 +1339,7 @@ async function refreshRoute() {
       if (token !== routeToken) return;
     }
     try {
-      currentRoute = gridPlan(t, gg.ground);
+      currentRoute = directed(gridPlan(t, gg.ground));
       routeNote = gg.note || (currentRoute.noGround ? 'No ground heights for this place. The height is above the take-off spot instead.' : null);
     } catch (err) {
       currentRoute = null;
@@ -1358,7 +1373,7 @@ async function refreshRoute() {
       if (token !== routeToken) return;
     }
     currentData = data;
-    currentRoute = { ...planStreetRoute(t, data, opts, ground), pattern: 'streets' };
+    currentRoute = directed({ ...planStreetRoute(t, data, opts, ground), pattern: 'streets' });
     if (state.route.terrain && !currentRoute.stats.terrain && currentRoute.waypoints.length && !routeNote) {
       routeNote = 'No ground heights for this place. Flat ground assumed.';
     }
@@ -1496,6 +1511,8 @@ function renderTileColor(t) {
 function renderTileInfo(t, loading = null) {
   const r = currentRoute;
   const s = state.route;
+  infoTile = t;
+  renderDirection(loading ? null : r);
   const flown = isFlown(t.id);
   $('t-info').hidden = false;
   $('t-label').textContent = flightLabel(t);
@@ -1554,6 +1571,9 @@ function renderTileInfo(t, loading = null) {
     }
     if (st.transits) warn.push(['', `${st.transits} straight hop${st.transits === 1 ? '' : 's'} (dashed) over houses, where that is shorter than flying back along a street.`]);
     if (st.altMax > 120) warn.push(['bad', `Up to ${st.altMax} m above take-off: over the 120 m limit in the EU and most countries.`]);
+    if (r.reversed && rebaseOnSwap() && st.altMin < 2) {
+      warn.push(['bad', `With start and finish swapped, the green start point is on higher ground: some waypoints are ${st.altMin < 0 ? `${Math.round(-st.altMin)} m below` : 'level with'} the take-off spot and DJI Fly may refuse them. Swap back, or take off where you are now.`]);
+    }
     if (routeNote) warn.push(['bad', routeNote]);
     if (s.takeoff === 'here') {
       if (!userLoc) warn.push(['bad', 'Take off "where I am now" needs location on (top right). Using the green start point.']);
@@ -1589,7 +1609,7 @@ function renderTileInfo(t, loading = null) {
         : `The ground rises ${Math.round(gr.max - gr.min)} m across this ${t.area ? 'flight' : 'tile'}: over its highest point the drone is only ${Math.max(0, Math.round(gr.aglMin))} m up (houses ${s.houseHeight} m + ${s.clearance} m clearance = ${low} m). Raise the height, follow the ground, or use smaller tiles.`]);
     }
     if (gr && gr.altMin != null && gr.altMin < 2) {
-      warn.push(['bad', `Some waypoints are ${gr.altMin < 0 ? `${Math.round(-gr.altMin)} m below` : 'level with'} the take-off spot: DJI Fly may refuse them. Take off at the green start point (the low side).`]);
+      warn.push(['bad', `Some waypoints are ${gr.altMin < 0 ? `${Math.round(-gr.altMin)} m below` : 'level with'} the take-off spot: DJI Fly may refuse them. ${r.reversed ? 'Swap start and finish back: the green start point is now on the high side.' : 'Take off at the green start point (the low side).'}`]);
     }
     if (gr ? gr.aglMax > 120 : s.altitude > 120) warn.push(['', 'More than 120 m above the ground: over the legal limit in the EU and most countries.']);
     if (routeNote) warn.push(['bad', routeNote]);
@@ -1830,7 +1850,7 @@ async function refreshAreaRoute(token) {
     save();
   }
   const t = plan.pieces[n - 1];
-  currentRoute = plan.routes[n - 1];
+  currentRoute = directed(plan.routes[n - 1]);
   currentData = plan.data;
   routeNote = plan.note;
   if (!plan.fits && plan.pieces.length) routeNote = `Even split into ${plan.pieces.length} flights, some take longer than the battery. Draw a smaller area, or raise the speed.`;
@@ -2986,4 +3006,38 @@ $('goto-out').addEventListener('click', (e) => {
   }
   gotoAltsOpen = true;
   gotoFly(Number(act));
+});
+
+function renderDirection(r) {
+  const row = $('t-dir-row');
+  row.hidden = !(r && r.waypoints && r.waypoints.length >= 2);
+  if (row.hidden) return;
+  const a = r.waypoints[0];
+  const b = r.waypoints[r.waypoints.length - 1];
+  let text;
+  if (userLoc && distanceM(userLoc, a) < 5000) {
+    text = `Starts ${fmtM(distanceM(userLoc, a))} from you, finishes ${fmtM(distanceM(userLoc, b))} from you.`;
+  } else {
+    text = 'Starts at the green dot, finishes at the red one.';
+  }
+  if (r.reversed && rebaseOnSwap()) text += ' Take off at the new green start: heights are measured from there.';
+  $('t-dir').textContent = text;
+  const btn = $('t-reverse');
+  btn.textContent = r.reversed ? '⇄ Swap back' : '⇄ Swap start and finish';
+  btn.classList.toggle('on', !!r.reversed);
+  btn.setAttribute('aria-pressed', r.reversed ? 'true' : 'false');
+}
+
+$('t-reverse').addEventListener('click', () => {
+  const key = flightKey();
+  if (!key || !currentRoute || currentRoute.waypoints.length < 2) return;
+  if (state.reversed[key]) delete state.reversed[key];
+  else state.reversed[key] = true;
+  save();
+  // the same path the other way: no need to plan it again (twice reversed is the original)
+  currentRoute = reverseRoute(currentRoute, rebaseOnSwap());
+  if (!state.reversed[key]) delete currentRoute.reversed;
+  drawRoute();
+  if (infoTile) renderTileInfo(infoTile);
+  toast(state.reversed[key] ? 'Start and finish swapped for this flight.' : 'Back to the planned direction.');
 });

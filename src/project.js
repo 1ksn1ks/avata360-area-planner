@@ -52,6 +52,7 @@ export function migrate(s) {
   if (!out.grids || typeof out.grids !== 'object') out.grids = {};
   out.colors = cleanColors(out.colors);
   out.myColors = cleanMyColors(out.myColors);
+  out.reversed = cleanReversed(out.reversed);
   out.categories = uniqueNames([...(Array.isArray(out.categories) ? out.categories : []), ...out.areas.map((a) => a.category)]);
   if (out.activeArea && !out.areas.some((a) => a.id === out.activeArea)) out.activeArea = null;
   // flown tiles are their own spots, like a drawn area: the polygon is the record,
@@ -61,6 +62,14 @@ export function migrate(s) {
     label: f.label,
   }));
   out.marks = cleanMarks([...(Array.isArray(out.marks) ? out.marks : []), ...fromGrids]);
+  return out;
+}
+
+/** Flights flown the other way round (start and finish swapped): flight key -> true. */
+export function cleanReversed(r) {
+  const out = {};
+  if (!r || typeof r !== 'object') return out;
+  for (const [key, on] of Object.entries(r)) if (on === true && typeof key === 'string' && key.length < 300) out[key] = true;
   return out;
 }
 
@@ -197,6 +206,8 @@ export function mergeProjects(mine, theirs) {
   out.marks = cleanMarks([...(out.marks || []), ...(th.marks || [])]);
   // tile colours: theirs fill in tiles I have not coloured; mine stay
   for (const [key, cols] of Object.entries(th.colors)) out.colors[key] = { ...cols, ...(out.colors[key] || {}) };
+  // their swapped flights are added; mine stay as they are
+  out.reversed = { ...th.reversed, ...out.reversed };
   // their custom colours join mine while there is room (mine first)
   for (const c of th.myColors) if (out.myColors.length < MY_COLORS_MAX && !out.myColors.includes(c)) out.myColors.push(c);
   let added = 0;

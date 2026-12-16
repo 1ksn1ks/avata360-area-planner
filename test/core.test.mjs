@@ -413,3 +413,42 @@ test('grid follows the ground: the set height above it all along, with few extra
   assert.ok(Math.abs(up.waypoints[0].alt - (60 - 40 + (hill(r.waypoints[0].lat, r.waypoints[0].lon) - 100))) < 0.2);
   assert.equal(followGround(r, () => null, c, 60), null);
 });
+
+test('reverseRoute: the finish becomes the start; heights re-measured from the new take-off', async () => {
+  const { reverseRoute } = await import('../src/route.js');
+  // ground rises 0 → 10 → 20 m along the route; 40 m above the ground all along
+  const route = {
+    waypoints: [
+      { lat: 45, lon: 15, alt: 40, agl: 40 },
+      { lat: 45.001, lon: 15, alt: 50, agl: 40 },
+      { lat: 45.002, lon: 15, alt: 60, agl: 40 },
+    ],
+    legKinds: ['street', 'garden'],
+    takeoff: { lat: 45, lon: 15 },
+    stats: { altMin: 40, altMax: 60 },
+    lengthM: 222, seconds: 100,
+  };
+  const r = reverseRoute(route, true);
+  assert.deepEqual(r.waypoints.map((w) => w.lat), [45.002, 45.001, 45]);
+  assert.deepEqual(r.waypoints.map((w) => w.alt), [40, 30, 20]); // take-off now on the high end
+  assert.deepEqual(r.waypoints.map((w) => w.agl), [40, 40, 40]); // same height above the ground
+  assert.deepEqual(r.legKinds, ['garden', 'street']);
+  assert.deepEqual(r.takeoff, { lat: 45.002, lon: 15 });
+  assert.deepEqual([r.stats.altMin, r.stats.altMax], [20, 40]);
+  assert.equal(r.lengthM, 222);
+  assert.equal(r.seconds, 100);
+  assert.equal(route.waypoints[0].lat, 45); // the original is untouched
+
+  // taking off elsewhere (where you are): heights already measured from there
+  const k = reverseRoute(route, false);
+  assert.deepEqual(k.waypoints.map((w) => w.alt), [60, 50, 40]);
+  assert.deepEqual(k.takeoff, { lat: 45, lon: 15 });
+
+  // twice is the original
+  const back = reverseRoute(r, true);
+  assert.deepEqual(back.waypoints.map((w) => [w.lat, w.alt]), route.waypoints.map((w) => [w.lat, w.alt]));
+
+  // no ground data: heights above take-off, nothing to re-measure
+  const flat = { waypoints: [{ lat: 1, lon: 1, alt: 40 }, { lat: 2, lon: 1, alt: 40 }] };
+  assert.deepEqual(reverseRoute(flat, true).waypoints.map((w) => w.alt), [40, 40]);
+});
